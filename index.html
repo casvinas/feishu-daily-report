@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>跨境物流在途 &amp; 库存日报</title>
+<style>
+  :root{
+    --blue-50:#E6F1FB; --blue-200:#85B7EB; --blue-600:#185FA5; --blue-800:#0C447C;
+    --red-50:#FCEBEB; --red-200:#F09595; --red-600:#A32D2D; --red-800:#791F1F;
+    --amber-50:#FAEEDA; --amber-200:#EF9F27; --amber-600:#854F0B; --amber-800:#633806;
+    --teal-50:#E1F5EE; --teal-200:#5DCAA5; --teal-600:#0F6E56; --teal-800:#085041;
+    --gray-50:#F1EFE8; --gray-200:#B4B2A9; --gray-600:#5F5E5A; --gray-800:#444441;
+    --line:#E3E8EF; --bg:#F5F7FA;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{background:var(--bg);color:var(--gray-800);
+    font-family:-apple-system,'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif;
+    font-size:13px;line-height:1.5;padding:24px 16px 40px;}
+  .wrap{max-width:1180px;margin:0 auto;}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;}
+
+  /* header */
+  header{display:flex;align-items:center;justify-content:space-between;
+    padding:16px 20px;border-left:4px solid var(--blue-600);margin-bottom:16px;flex-wrap:wrap;gap:8px;}
+  header h1{font-size:18px;font-weight:600;color:var(--blue-800);}
+  header .meta{font-size:12px;color:var(--gray-600);text-align:right;}
+  header .meta b{color:var(--blue-600);font-weight:600;}
+  .src{display:inline-block;margin-top:2px;font-size:11px;color:var(--blue-600);text-decoration:none;}
+  .src:hover{text-decoration:underline;}
+
+  /* KPI */
+  .kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:16px;}
+  .kpi{padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:#fff;}
+  .kpi .lab{font-size:12px;color:var(--gray-600);margin-bottom:6px;}
+  .kpi .val{font-size:24px;font-weight:600;color:var(--blue-800);letter-spacing:-.5px;}
+  .kpi .sub{font-size:11px;color:var(--gray-600);margin-top:4px;}
+  .kpi.red{background:var(--red-50);border-color:var(--red-200);}
+  .kpi.red .lab{color:var(--red-600);} .kpi.red .val{color:var(--red-600);} .kpi.red .sub{color:var(--red-800);}
+  .kpi.teal{background:var(--teal-50);border-color:var(--teal-200);}
+  .kpi.teal .lab{color:var(--teal-600);} .kpi.teal .val{color:var(--teal-600);} .kpi.teal .sub{color:var(--teal-800);}
+  .kpi.blue{background:var(--blue-50);border-color:var(--blue-200);}
+
+  /* two column */
+  .grid2{display:grid;grid-template-columns:1.7fr 1fr;gap:16px;margin-bottom:16px;}
+  .panel{padding:16px 18px;}
+  .panel h2{font-size:14px;font-weight:600;margin-bottom:12px;display:flex;align-items:center;gap:8px;}
+  .panel h2 .tag{font-size:11px;font-weight:400;color:var(--gray-600);}
+  .panel h2 .count{background:var(--red-600);color:#fff;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:600;}
+  .panel h2 .count.gray{background:var(--gray-600);}
+
+  /* exception list */
+  .ex-list{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;padding-right:4px;}
+  .ex-item{border:1px solid var(--line);border-left:3px solid var(--red-200);border-radius:8px;
+    padding:10px 12px;background:#fff;transition:background .15s;}
+  .ex-item:hover{background:var(--red-50);}
+  .ex-item.pending{border-left-color:var(--amber-200);}
+  .ex-item.pending:hover{background:var(--amber-50);}
+  .ex-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .ex-badge{font-size:11px;font-weight:600;border-radius:4px;padding:1px 6px;
+    background:var(--red-50);color:var(--red-600);border:1px solid var(--red-200);white-space:nowrap;}
+  .ex-item.pending .ex-badge{background:var(--amber-50);color:var(--amber-600);border-color:var(--amber-200);}
+  .ex-batch{font-size:14px;font-weight:600;color:var(--gray-800);}
+  .ex-country{font-size:11px;color:#fff;background:var(--blue-600);border-radius:4px;padding:1px 6px;}
+  .ex-meta{font-size:12px;color:var(--gray-600);margin-top:4px;display:flex;gap:14px;flex-wrap:wrap;}
+  .ex-note{font-size:11px;color:var(--amber-600);margin-top:4px;background:var(--amber-50);
+    border-radius:4px;padding:3px 6px;display:none;}
+  .ex-item:hover .ex-note{display:block;}
+  .ex-empty{font-size:12px;color:var(--teal-600);background:var(--teal-50);
+    border:1px solid var(--teal-200);border-radius:8px;padding:14px;text-align:center;}
+
+  /* bars */
+  .bars{display:flex;flex-direction:column;gap:10px;margin-bottom:16px;}
+  .bar-row{display:grid;grid-template-columns:52px 1fr 34px;align-items:center;gap:8px;font-size:12px;}
+  .bar-track{background:var(--gray-50);border-radius:4px;height:16px;position:relative;overflow:hidden;}
+  .bar-fill{height:100%;background:var(--blue-200);border-radius:4px;min-width:2px;}
+  .bar-fill.red{background:var(--red-200);}
+  .bar-num{text-align:right;font-weight:600;color:var(--blue-600);font-size:12px;}
+  .bar-num.red{color:var(--red-600);}
+  .sub-title{font-size:12px;font-weight:600;color:var(--gray-600);margin:4px 0 8px;}
+
+  /* transport chips */
+  .chips{display:flex;flex-wrap:wrap;gap:6px;}
+  .chip{font-size:11px;border-radius:12px;padding:3px 10px;background:var(--blue-50);
+    color:var(--blue-600);border:1px solid var(--blue-200);}
+  .chip b{font-weight:600;}
+
+  /* filter bar */
+  .filter-bar{padding:12px 18px;margin-bottom:16px;display:flex;flex-direction:column;gap:9px;}
+  .frow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+  .flab{font-size:12px;color:var(--gray-600);width:72px;flex-shrink:0;font-weight:600;}
+  .fchip{font-size:12px;border-radius:14px;padding:4px 14px;background:#fff;
+    color:var(--gray-800);border:1px solid var(--gray-200);cursor:pointer;user-select:none;
+    transition:all .12s;}
+  .fchip:hover{border-color:var(--blue-200);color:var(--blue-600);}
+  .fchip.active{background:var(--blue-600);border-color:var(--blue-600);color:#fff;font-weight:600;}
+  #kwInput{flex:1;max-width:320px;border:1px solid var(--gray-200);border-radius:14px;
+    padding:5px 12px;font-size:12px;outline:none;font-family:inherit;background:#fff;}
+  #kwInput:focus{border-color:var(--blue-600);}
+  #resetBtn{border:1px solid var(--gray-200);background:var(--gray-50);border-radius:14px;
+    padding:5px 14px;font-size:12px;cursor:pointer;color:var(--gray-600);font-family:inherit;}
+  #resetBtn:hover{background:var(--red-50);border-color:var(--red-200);color:var(--red-600);}
+  .finfo{font-size:11px;color:var(--gray-600);margin-left:auto;}
+
+  /* batch detail table */
+  .bt-table{width:100%;border-collapse:collapse;font-size:12px;}
+  .bt-table th{background:var(--blue-50);color:var(--blue-800);font-weight:600;text-align:left;
+    padding:8px 10px;border-bottom:1px solid var(--blue-200);white-space:nowrap;
+    position:sticky;top:0;}
+  .bt-table td{padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap;}
+  .bt-table tr:hover td{background:#FAFBFD;}
+  .bt-wrap{max-height:460px;overflow:auto;}
+  .st-late{color:var(--red-600);font-weight:600;}
+  .st-pend{color:var(--amber-600);font-weight:600;}
+  .st-ok2{color:var(--teal-600);font-weight:600;}
+  .note-cell{max-width:220px;overflow:hidden;text-overflow:ellipsis;color:var(--gray-600);font-size:11px;}
+
+  /* warehouse table */
+  .wh-table{width:100%;border-collapse:collapse;font-size:12px;}
+  .wh-table th{background:var(--blue-50);color:var(--blue-800);font-weight:600;text-align:left;
+    padding:9px 10px;border-bottom:1px solid var(--blue-200);white-space:nowrap;}
+  .wh-table td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle;}
+  .wh-table tr.wh-row{cursor:pointer;}
+  .wh-table tr.wh-row:hover td{background:#FAFBFD;}
+  .wh-name{font-weight:600;color:var(--gray-800);display:flex;align-items:center;gap:6px;}
+  .caret{display:inline-block;width:0;height:0;border-left:5px solid var(--gray-600);
+    border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s;}
+  tr.wh-row.open .caret{transform:rotate(90deg);}
+  .num{text-align:right;font-variant-numeric:tabular-nums;}
+  .detail-row td{background:#FAFBFD;padding:0 10px 10px;}
+  .detail-table{width:100%;border-collapse:collapse;font-size:11.5px;}
+  .detail-table th{background:var(--gray-50);color:var(--gray-600);font-weight:600;padding:6px 8px;text-align:left;}
+  .detail-table td{padding:6px 8px;border-bottom:1px solid var(--line);}
+  .detail-table tr:last-child td{border-bottom:none;}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:-1px;}
+  .dot.ok{background:var(--teal-200);} .dot.warn{background:var(--amber-200);} .dot.bad{background:var(--red-200);}
+  .st-ok{color:var(--teal-600);font-weight:600;} .st-warn{color:var(--amber-600);font-weight:600;}
+  .st-bad{color:var(--red-600);font-weight:600;} .st-na{color:var(--gray-600);}
+  .turn-hot{color:var(--red-600);font-weight:600;}
+  .turn-warm{color:var(--amber-600);font-weight:600;}
+  .turn-cool{color:var(--teal-600);font-weight:600;}
+
+  footer{margin-top:16px;font-size:11px;color:var(--gray-600);text-align:center;line-height:1.7;}
+  footer a{color:var(--blue-600);text-decoration:none;}
+
+  @media (max-width:960px){
+    .kpis{grid-template-columns:repeat(3,1fr);}
+    .grid2{grid-template-columns:1fr;}
+  }
+  @media print{
+    body{background:#fff;padding:0;}
+    .ex-list{max-height:none;overflow:visible;}
+    .card{break-inside:avoid;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="card">
+    <h1>跨境物流在途 &amp; 库存日报</h1>
+    <div class="meta">
+      <div><b id="today"></b> · 数据截至生成时刻</div>
+      <a class="src" href="https://blcl2026.feishu.cn/base/EAhPbXgP8aMWujsGzZjclNW6nZz?table=tbl4rKRsVs7pAq3M&view=vewFwPhaAM" target="_blank">数据来源：飞书多维表格（在途数据统计表 + 各仓库存汇总表）</a>
+    </div>
+  </header>
+
+  <section class="card filter-bar">
+    <div class="frow"><span class="flab">国家 / 地区</span><div class="chips" id="countryFilter"></div></div>
+    <div class="frow"><span class="flab">项目</span><div class="chips" id="projectFilter"></div></div>
+    <div class="frow"><span class="flab">关键词</span>
+      <input id="kwInput" type="search" placeholder="搜索批次 / 物流商 / 备注，如 BP008、美墨…">
+      <button id="resetBtn" type="button">重置筛选</button>
+      <span class="finfo" id="filterInfo"></span>
+    </div>
+  </section>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="grid2">
+    <div class="card panel">
+      <h2>异常批次清单 <span class="count" id="exCount">0</span><span class="tag">按超出天数排序 · 悬停查看备注</span></h2>
+      <div class="ex-list" id="exList"></div>
+    </div>
+    <div class="card panel">
+      <h2>在途分布</h2>
+      <div class="sub-title" id="distLabel">按国家 / 地区（批次量）</div>
+      <div class="bars" id="countryBars"></div>
+      <div class="sub-title">按运输方式</div>
+      <div class="chips" id="modeChips"></div>
+      <div class="sub-title" style="margin-top:14px;">未来 7 天预计到仓</div>
+      <div class="chips" id="etaChips"></div>
+    </div>
+  </section>
+
+  <section class="card panel">
+    <h2>各仓库存健康度 <span class="tag">点击仓库行展开品类明细 · 周转天数按在仓货值加权</span></h2>
+    <div style="overflow-x:auto;">
+      <table class="wh-table">
+        <thead>
+          <tr>
+            <th>仓库</th>
+            <th class="num">在仓货值</th>
+            <th class="num">在途 / 未发货货值</th>
+            <th class="num">在仓体积 (m³)</th>
+            <th class="num">周转天数</th>
+            <th>状态</th>
+            <th class="num">品类数</th>
+          </tr>
+        </thead>
+        <tbody id="whBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card panel" style="margin-top:16px;">
+    <h2>在途批次明细 <span class="count gray" id="btCount">0</span>
+      <span class="tag">随上方筛选联动 · 排序：超期 → 未装柜 → 正常（按预计到仓）</span></h2>
+    <div class="bt-wrap">
+      <table class="bt-table">
+        <thead>
+          <tr>
+            <th>批次</th><th>项目</th><th>国家/地区</th><th>运输方式</th><th>物流商</th>
+            <th class="num">箱数</th><th class="num">体积 m³</th><th class="num">货值</th>
+            <th>装柜时间</th><th>预计派仓</th><th>状态</th><th>备注</th>
+          </tr>
+        </thead>
+        <tbody id="btBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    本页为数据快照，由多维表格数据生成；刷新页面不会自动拉取最新数据。<br>
+    在途批次状态依据表内「是否正常 / 超出日期」字段；周转状态阈值：≤90 天正常 · 91–180 天关注 · &gt;180 天预警。
+  </footer>
+
+</div>
+
+<script>
+/* ===== 数据快照（来自飞书多维表格） ===== */
+/* 在途: [批次, 项目, 国家, 运输方式, 物流商, 箱数, 体积, 货值, 装柜时间ms, 预计派仓ms, 超出日期, 异常, 备注]
+   装柜/预计派仓为 0 表示未装柜；超出日期 9999 表示未装柜（公式异常值） */
+const TRANSIT = [
+// @DATA:TRANSIT
+["BP008","巴西","巴西","海运","穗达",99,6.6,190787,1770220800000,1778860800000,200,true,"261130最新进度：已赔付，继续跟进清关情况"],
+["M137","墨西哥","墨西哥","海运双清包税","美墨",39,1.93,null,1788537600000,1795449600000,8,true,"MM2608310026-10.13被查验，10.28放行"],
+["M138","墨西哥","墨西哥","海运双清包税","中航",39,1.9,null,1788710400000,1795622400000,6,true,"ZH260805974-10.9被查验，未有预计时间"],
+["M145","墨西哥","墨西哥","海运双清包税","万国",53,2.13,null,1789920000000,1796832000000,-8,false,"MBKK-M145"],
+["M146","墨西哥","墨西哥","海运双清包税","美墨",25,2.109,null,1790179200000,1797091200000,-11,false,"MM2609170073"],
+["M147","墨西哥","墨西哥","海运双清包税","万国",63,3.67,null,1791216000000,1798128000000,-23,false,"MBKK-M147"],
+["M148","墨西哥","墨西哥","海运双清包税","中航",40,1.8,null,1791907200000,1798819200000,-31,false,"ZH261019088-港口塞港延误开船，预计10.26开船，11.12到港"],
+["M149","墨西哥","墨西哥","海运双清包税","美墨",39,1.585,null,1792166400000,1799078400000,-34,false,"MM2610090093"],
+["M152","墨西哥","墨西哥","海运双清包税","柏素",545,45.8,null,1792080000000,1798992000000,-33,false,"6610137274=6610141565"],
+["M153","墨西哥","墨西哥","海运双清包税","美墨",40,3.69,null,1793548800000,1800460800000,-50,false,"MM2610230123"],
+["M154","墨西哥","墨西哥","海运双清包税","中航",40,3.7,null,1793635200000,1800547200000,-51,false,"ZH261023663"],
+["VNQP100","越南俏贝丽","越南","陆运正清","百世跨境",319,4,21130.56,1793980800000,1795190400000,11,true,"正清，待跟进，上周预计是本周到仓"],
+["M155","墨西哥","墨西哥","海运双清包税","美墨",48,2.3,null,1794585600000,1801497600000,-62,false,"MM2611060150"],
+["M156","墨西哥","墨西哥","海运双清包税","柏素",48,2.3,null,1794844800000,1801756800000,-65,false,"6611069576"],
+["PHLP077","菲律宾俏贝丽","菲律宾","海运","顺兴达",19,0.655,3615.33,1793894400000,1795795200000,4,true,"11.28清关中，每年年底都会堵港，而且12月菲假期较多"],
+["M157","墨西哥","墨西哥","海运双清包税","美墨",35,1.329,null,1795104000000,1802016000000,-68,false,"MM2611120159"],
+["M158","墨西哥","墨西哥","海运双清包税","万国",35,1.3,null,1794758400000,1801670400000,-64,false,"MBKK-M158"],
+["BP010","巴西","巴西","海运整柜","保顺航国际货运",660,null,904016,1794412800000,1803052800000,-80,false,""],
+["PHLP078","菲律宾俏贝丽","菲律宾","海运","顺兴达",11,0.333,2085.4,1794412800000,1796313600000,-2,false,""],
+["B384","哈萨克","哈萨克","汽运","2299",16,0.68,3430.634,1794585600000,1795276800000,10,true,"11.28已通知提货"],
+["M159","墨西哥","墨西哥","海运双清包税","中航",26,1.3,null,1795104000000,1802016000000,-68,false,"ZH261130616"],
+["M160","墨西哥","墨西哥","海运双清包税","美墨",27,1.231,null,1795104000000,1802016000000,-68,false,"MM2611180165"],
+["BP011","巴西","巴西","海运","旺鲸科技",20,2.06,59480,1794931200000,1803571200000,-86,false,""],
+["P723","马来","马来","海运","鑫宏",10,0.8,7883.2,1794931200000,1796659200000,-6,false,""],
+["THP116","泰国俏贝丽","泰国","海运","超时代",73,2.813,13160.78,1795017600000,1796745600000,-7,false,""],
+["PQ090","马来俏贝丽","马来","海运","鑫宏",42,1.486,7242.1,1795104000000,1796832000000,-8,false,""],
+["P722","马来","马来","海运","天帆",150,11.67,45000,1794931200000,1796659200000,-6,false,""],
+["P724","马来","马来","海运","鑫宏",150,12.118,45000,1795104000000,1796832000000,-8,false,""],
+["THP117","泰国俏贝丽","泰国","海运","飞越",30,1.14,6030,1794931200000,1796659200000,-6,false,""],
+["B386","哈萨克","哈萨克","汽运","立德",12,1.097,3619,1795104000000,1795795200000,4,true,""],
+["M161","墨西哥","墨西哥","海运双清包税","万国",31,1.28,null,0,0,9999,true,"未到仓，待调拨"],
+["B387","哈萨克","哈萨克","汽运","立德",38,4.04,78397.6,1795536000000,1796227200000,-1,false,""],
+["P725","马来","马来","海运","天帆",39,4.72,12010.8,1795622400000,1797350400000,-14,false,"待调拨"],
+["THP118","泰国俏贝丽","泰国","海运","飞越",45,1.7,9045,1795708800000,1797436800000,-15,false,""],
+["THP119","泰国俏贝丽","泰国","海运","超时代",119,4.47,22028.62,1795708800000,1797436800000,-15,false,""],
+["M162","墨西哥","墨西哥","海运双清包税","中航",32,null,null,0,0,9999,true,"未到仓，待调拨"],
+["M163","墨西哥","墨西哥","海运双清包税","美墨",34,1.184,null,0,0,9999,true,"未到仓，待调拨"],
+["M164","墨西哥","墨西哥","海运双清包税","中航",35,null,null,0,0,9999,true,"未到仓，待调拨"],
+["P726","马来","马来","海运","鑫宏",36,1.898,29200.92,1795795200000,1797523200000,-16,false,"待调拨"],
+["P727","马来","马来","海运","鑫宏",39,5.075,12010.8,1795968000000,1797696000000,-18,false,"待调拨，未给账单"],
+["M165","墨西哥","墨西哥","海运整柜","柏素",963,1,null,1795795200000,1802707200000,-76,false,""],
+["PHLP079","菲律宾俏贝丽","菲律宾","海运","顺兴达",2,0.357,2168,1795104000000,1797004800000,-10,false,"待调拨"],
+["PHLP080","菲律宾俏贝丽","菲律宾","海运","顺兴达",109,4.547,31391.84,1795622400000,1797523200000,-16,false,"待调拨"],
+["PHLP081","菲律宾俏贝丽","菲律宾","海运","顺兴达",2,0.37,2168,1795881600000,1797782400000,-19,false,"待调拨"],
+["VNQP103","越南俏贝丽","越南","陆运","百世跨境",53,3.125,13407.07,1795795200000,1797004800000,-10,false,""],
+["B388","哈萨克","哈萨克","汽运","立德",19,0.77,5361.8175,1795708800000,1796400000000,-3,false,""],
+["M140","墨西哥","墨西哥","海运双清包税","美墨",29,1.097,null,1789747200000,1796659200000,-6,false,""]
+// @DATA:TRANSIT_END
+];
+
+/* 仓库: {name, rows:[{项目, qty, vol, stockVal, transitVal, daily, turn}]} — 已做字段归一化 */
+const WAREHOUSES = [
+// @DATA:WAREHOUSES
+{name:"巴西仓", rows:[
+  {p:"调音台",qty:1657,vol:30.46,sv:826556.99,tv:809898.97,daily:0.1693,turn:180},
+  {p:"音频周边",qty:222,vol:4.33,sv:133169.29,tv:109666.03,daily:0.0069,turn:631},
+  {p:"麦克风",qty:226,vol:2.12,sv:58819.8,tv:65973.9,daily:0,turn:null},
+  {p:"防晒乳",qty:3207,vol:0.86,sv:40719.5,tv:0,daily:0,turn:null},
+  {p:"音频配件",qty:194,vol:0.66,sv:11396.8,tv:42909.32,daily:0,turn:null},
+  {p:"监听",qty:157,vol:0.47,sv:29942.8,tv:120289.12,daily:0.0012,turn:387},
+  {p:"线材",qty:198,vol:0.19,sv:5044.5,tv:6445.66,daily:0.0004,turn:447}
+]},
+{name:"墨西哥仓", rows:[
+  {p:"墨西哥音频项目",qty:24478,vol:55.48,sv:1016715.13,tv:835841.1,daily:1.6204,turn:35},
+  {p:"墨西哥俏贝丽项目",qty:67888,vol:46.91,sv:348537.39,tv:110968.73,daily:0.3936,turn:120},
+  {p:"墨西哥美妆项目",qty:1152,vol:0.32,sv:13248,tv:0,daily:0.0006,turn:504},
+  {p:"其它项目",qty:116,vol:0,sv:45.3,tv:0,daily:0,turn:null},
+  {p:"新顺顺项目",qty:11218,vol:23.91,sv:227094.82,tv:0,daily:0,turn:null}
+]},
+{name:"马来仓", rows:[
+  {p:"马来自营项目",qty:132952,vol:92.65,sv:682273.3,tv:151105.72,daily:0.8134,turn:114},
+  {p:"马来俏贝丽项目",qty:55390,vol:51.22,sv:242668.83,tv:8459.47,daily:0.4479,turn:115}
+]},
+{name:"哈萨克仓", rows:[
+  {p:"服饰鞋包",qty:2823,vol:9.68,sv:121049.37,tv:0,daily:0.3676,turn:27},
+  {p:"音频",qty:393,vol:4.01,sv:93204.93,tv:0,daily:0.0674,turn:60},
+  {p:"宠物",qty:3501,vol:1.9,sv:15628.3,tv:20853.92,daily:0.0523,turn:37},
+  {p:"内衣",qty:1860,vol:2.24,sv:34470.03,tv:89910.42,daily:0.128,turn:18},
+  {p:"运动户外",qty:42,vol:0.25,sv:3080.2,tv:0,daily:0,turn:null},
+  {p:"家居庭院",qty:134,vol:0.14,sv:2086.4,tv:0,daily:0.00002,turn:9066},
+  {p:"小家电",qty:31,vol:0.15,sv:5872.3,tv:0,daily:0,turn:null},
+  {p:"美妆",qty:235,vol:0.13,sv:3611.2,tv:0,daily:0.0003,turn:448}
+]},
+{name:"泰国云仓", rows:[
+  {p:"泰国俏贝丽项目",qty:124449,vol:66.34,sv:430996.71,tv:65763.21,daily:0.7613,turn:88}
+]},
+{name:"越南云仓", rows:[
+  {p:"越南俏贝丽项目",qty:67058,vol:51.11,sv:295859.63,tv:76932.86,daily:0.4787,turn:107}
+]},
+{name:"菲律宾云仓", rows:[
+  {p:"菲律宾俏贝丽项目",qty:31810,vol:20.22,sv:132758.96,tv:49560.7,daily:0.2399,turn:85},
+  {p:"菲律宾尔木萄项目",qty:3343,vol:2.33,sv:37056.7,tv:0,daily:0,turn:null}
+]},
+{name:"中国江门仓", rows:[
+  {p:"墨西哥音频项目",qty:4368,vol:49.27,sv:767772.02,tv:229407,daily:null,turn:null},
+  {p:"墨西哥俏贝丽项目",qty:0,vol:0,sv:0,tv:0,daily:null,turn:null},
+  {p:"巴西项目",qty:0,vol:0,sv:0,tv:0,daily:null,turn:null},
+  {p:"智利项目",qty:12,vol:0.1,sv:1776,tv:0,daily:null,turn:null}
+]}
+// @DATA:WAREHOUSES_END
+];
+
+/* ===== 工具函数 ===== */
+const $ = id => document.getElementById(id);
+const fmtInt = n => (n==null? "—" : Math.round(n).toLocaleString("zh-CN"));
+const fmtMoney = n => {
+  if(n==null) return "—";
+  if(Math.abs(n) >= 10000) return "¥" + (n/10000).toFixed(1) + "万";
+  return "¥" + Math.round(n).toLocaleString("zh-CN");
+};
+const fmtVol = n => n==null? "—" : n.toFixed(1);
+const fmtDate = ms => {
+  if(!ms) return "未装柜";
+  const d = new Date(ms);
+  return d.getFullYear() + "/" + String(d.getMonth()+1).padStart(2,"0") + "/" + String(d.getDate()).padStart(2,"0");
+};
+
+/* ===== 顶部日期 ===== */
+(function(){
+  const d = new Date();
+  const wk = ["日","一","二","三","四","五","六"][d.getDay()];
+  $("today").textContent = d.getFullYear() + "年" + (d.getMonth()+1) + "月" + d.getDate() + "日 · 周" + wk;
+})();
+
+/* ===== 筛选状态 ===== */
+const state = { country:"all", project:"all", kw:"" };
+const COUNTRY_WH = {"巴西":["巴西仓"],"墨西哥":["墨西哥仓","中国江门仓"],"马来":["马来仓"],
+  "哈萨克":["哈萨克仓"],"泰国":["泰国云仓"],"越南":["越南云仓"],"菲律宾":["菲律宾云仓"]};
+
+function filtered(){
+  const kw = state.kw.trim().toLowerCase();
+  return TRANSIT.filter(r=>{
+    if(state.country!=="all" && r[2]!==state.country) return false;
+    if(state.project!=="all" && r[1]!==state.project) return false;
+    if(kw){
+      const hay = (r[0]+" "+r[1]+" "+r[2]+" "+r[3]+" "+r[4]+" "+r[12]).toLowerCase();
+      if(!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+}
+function scopedWarehouses(){
+  if(state.country==="all") return WAREHOUSES;
+  const names = COUNTRY_WH[state.country] || [];
+  return WAREHOUSES.filter(w=>names.includes(w.name));
+}
+function sortBatches(list){
+  const late = list.filter(r=>r[11] && r[10]!==9999).sort((a,b)=>b[10]-a[10]);
+  const pend = list.filter(r=>r[11] && r[10]===9999);
+  const ok   = list.filter(r=>!r[11]).sort((a,b)=>(a[9]||0)-(b[9]||0));
+  return late.concat(pend, ok);
+}
+
+/* ===== KPI ===== */
+function renderKPI(list){
+  const total = list.length;
+  const abnormal = list.filter(r=>r[11]);
+  const pending = abnormal.filter(r=>r[10]===9999);
+  const overdue = abnormal.filter(r=>r[10]!==9999);
+  const volSum = list.reduce((s,r)=> s + (r[6]||0), 0);
+  const valSum = list.reduce((s,r)=> s + (r[7]||0), 0);
+  const whs = scopedWarehouses();
+  let stockVal=0, transVal=0, warnCnt=0, okCnt=0, midCnt=0;
+  whs.forEach(w=>{
+    w.rows.forEach(r=>{ stockVal += r.sv||0; transVal += r.tv||0; });
+    const t = weightedTurn(w);
+    if(t!=null){ if(t>180) warnCnt++; else if(t>90) midCnt++; else okCnt++; }
+  });
+  const scope = state.country==="all" ? "全仓" : whs.map(w=>w.name).join("、");
+  $("kpis").innerHTML = `
+    <div class="kpi blue"><div class="lab">在途批次</div><div class="val">${total}</div><div class="sub">覆盖 ${new Set(list.map(r=>r[2])).size} 个国家/地区</div></div>
+    <div class="kpi red"><div class="lab">异常批次</div><div class="val">${abnormal.length}</div><div class="sub">超期 ${overdue.length} · 未装柜 ${pending.length}</div></div>
+    <div class="kpi blue"><div class="lab">在途体积</div><div class="val">${fmtVol(volSum)}</div><div class="sub">m³（含未填体积批次）</div></div>
+    <div class="kpi blue"><div class="lab">在途货值</div><div class="val">${fmtMoney(valSum)}</div><div class="sub">已填货值记录合计</div></div>
+    <div class="kpi teal"><div class="lab">${state.country==="all"?"全仓库存货值":"筛选仓库存货值"}</div><div class="val">${fmtMoney(stockVal)}</div><div class="sub">${scope} · 在途/未发货 ${fmtMoney(transVal)}</div></div>
+    <div class="kpi ${warnCnt>0?'red':'teal'}"><div class="lab">周转预警仓</div><div class="val">${warnCnt}</div><div class="sub">关注 ${midCnt} · 正常 ${okCnt} · 阈值 &gt;180 天</div></div>`;
+}
+
+function weightedTurn(w){
+  let num=0, den=0;
+  w.rows.forEach(r=>{ if(r.turn!=null && r.sv>0){ num += r.turn*r.sv; den += r.sv; } });
+  return den>0 ? Math.round(num/den) : null;
+}
+function turnClass(t){
+  if(t==null) return "";
+  if(t>180) return "turn-hot";
+  if(t>90) return "turn-warm";
+  return "turn-cool";
+}
+function statusOf(t){
+  if(t==null) return '<span class="st-na">—</span>';
+  if(t>180) return '<span class="dot bad"></span><span class="st-bad">预警</span>';
+  if(t>90) return '<span class="dot warn"></span><span class="st-warn">关注</span>';
+  return '<span class="dot ok"></span><span class="st-ok">正常</span>';
+}
+
+/* ===== 异常清单 ===== */
+function renderEx(list){
+  const ab = list.filter(r=>r[11]);
+  ab.sort((a,b)=>{
+    const ap = a[10]===9999, bp = b[10]===9999;
+    if(ap!==bp) return ap?1:-1;              // 未装柜排后
+    return (b[10]) - (a[10]);                 // 超出天数降序
+  });
+  $("exCount").textContent = ab.length;
+  if(!ab.length){ $("exList").innerHTML = '<div class="ex-empty">当前筛选下没有异常批次 ✓</div>'; return; }
+  $("exList").innerHTML = ab.map(r=>{
+    const pending = r[10]===9999;
+    const badge = pending ? "未装柜" : "超出 " + r[10] + " 天";
+    const eta = pending ? "预计派仓：未装柜" : "预计派仓 " + fmtDate(r[9]);
+    const note = r[12] ? `<div class="ex-note">备注：${r[12]}</div>` : "";
+    return `<div class="ex-item ${pending?'pending':''}">
+      <div class="ex-top">
+        <span class="ex-badge">${badge}</span>
+        <span class="ex-batch">${r[0]}</span>
+        <span class="ex-country">${r[2]}</span>
+      </div>
+      <div class="ex-meta">
+        <span>${r[1]}</span><span>${r[4]} · ${r[3]}</span><span>${r[5]} 箱</span><span>${eta}</span>
+      </div>${note}</div>`;
+  }).join("");
+}
+
+/* ===== 分布图 ===== */
+function renderDist(list){
+  const byGroup = {}, byM = {};
+  const groupKey = state.country==="all" ? (r=>r[2]) : (r=>r[1]);
+  list.forEach(r=>{
+    const g = groupKey(r);
+    byGroup[g] = (byGroup[g]||0)+1;
+    byM[r[3]] = (byM[r[3]]||0)+1;
+  });
+  $("distLabel").textContent = state.country==="all" ? "按国家 / 地区（批次量）" : `按项目（${state.country}）`;
+  const gEntries = Object.entries(byGroup).sort((a,b)=>b[1]-a[1]);
+  const max = gEntries.length ? gEntries[0][1] : 1;
+  const hasAb = k => list.some(r=> (state.country==="all"? r[2] : r[1])===k && r[11]);
+  $("countryBars").innerHTML = gEntries.length ? gEntries.map(([k,v])=>{
+    const red = hasAb(k);
+    return `<div class="bar-row"><span>${k}</span>
+      <div class="bar-track"><div class="bar-fill ${red?'red':''}" style="width:${Math.round(v/max*100)}%"></div></div>
+      <span class="bar-num ${red?'red':''}">${v}</span></div>`;
+  }).join("") : '<div class="ex-empty">无匹配数据</div>';
+  const mEntries = Object.entries(byM).sort((a,b)=>b[1]-a[1]);
+  $("modeChips").innerHTML = mEntries.map(([k,v])=>`<span class="chip">${k} <b>${v}</b></span>`).join("");
+  // 未来 7 天预计到仓
+  const now = Date.now(), week = now + 7*86400000;
+  const soon = list.filter(r=>r[9] && r[9]>=now && r[9]<=week)
+    .sort((a,b)=>a[9]-b[9]);
+  $("etaChips").innerHTML = soon.length
+    ? soon.map(r=>`<span class="chip">${r[0]} · ${r[2]} · ${fmtDate(r[9])}</span>`).join("")
+    : '<span class="chip" style="background:var(--gray-50);color:var(--gray-600);border-color:var(--gray-200);">未来 7 天暂无预计到仓批次</span>';
+}
+
+/* ===== 仓库库存健康度 ===== */
+function renderWH(){
+  const whs = scopedWarehouses();
+  $("whBody").innerHTML = whs.map((w,i)=>{
+    const sv = w.rows.reduce((s,r)=>s+(r.sv||0),0);
+    const tv = w.rows.reduce((s,r)=>s+(r.tv||0),0);
+    const vol = w.rows.reduce((s,r)=>s+(r.vol||0),0);
+    const turn = weightedTurn(w);
+    return `<tr class="wh-row" data-i="${i}">
+      <td><span class="wh-name"><span class="caret"></span>${w.name}</span></td>
+      <td class="num">${fmtMoney(sv)}</td>
+      <td class="num">${fmtMoney(tv)}</td>
+      <td class="num">${fmtVol(vol)}</td>
+      <td class="num ${turnClass(turn)}">${turn==null?"—":turn+" 天"}</td>
+      <td>${statusOf(turn)}</td>
+      <td class="num">${w.rows.length}</td>
+    </tr>
+    <tr class="detail-row" data-d="${i}" style="display:none"><td colspan="7">
+      <table class="detail-table">
+        <thead><tr><th>品类 / 项目</th><th class="num">在仓数量</th><th class="num">在仓体积 m³</th>
+        <th class="num">在仓货值</th><th class="num">在途货值</th><th class="num">7日日均消耗 m³</th><th class="num">周转天数</th></tr></thead>
+        <tbody>${w.rows.map(r=>`<tr>
+          <td>${r.p}</td><td class="num">${fmtInt(r.qty)}</td><td class="num">${fmtVol(r.vol)}</td>
+          <td class="num">${fmtMoney(r.sv)}</td><td class="num">${fmtMoney(r.tv)}</td>
+          <td class="num">${r.daily==null?"—":r.daily.toFixed(4)}</td>
+          <td class="num ${turnClass(r.turn)}">${r.turn==null?"—":fmtInt(r.turn)+" 天"}</td>
+        </tr>`).join("")}</tbody>
+      </table></td></tr>`;
+  }).join("");
+  $("whBody").querySelectorAll("tr.wh-row").forEach(tr=>{
+    tr.addEventListener("click", ()=>{
+      const d = $("whBody").querySelector(`tr.detail-row[data-d="${tr.dataset.i}"]`);
+      const open = d.style.display !== "none";
+      d.style.display = open ? "none" : "table-row";
+      tr.classList.toggle("open", !open);
+    });
+  });
+}
+
+/* ===== 在途批次明细 ===== */
+function renderBatchTable(list){
+  const rows = sortBatches(list);
+  $("btCount").textContent = rows.length;
+  if(!rows.length){ $("btBody").innerHTML = '<tr><td colspan="12" style="text-align:center;color:var(--gray-600);padding:20px;">无匹配批次</td></tr>'; return; }
+  $("btBody").innerHTML = rows.map(r=>{
+    let st;
+    if(r[10]===9999) st = '<span class="st-pend">未装柜</span>';
+    else if(r[11]) st = `<span class="st-late">超出 ${r[10]} 天</span>`;
+    else st = `<span class="st-ok2">余 ${-r[10]} 天</span>`;
+    const note = r[12] ? `<span class="note-cell" title="${r[12].replace(/"/g,"&quot;")}">${r[12]}</span>` : "—";
+    return `<tr>
+      <td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td>
+      <td class="num">${fmtInt(r[5])}</td><td class="num">${r[6]==null?"—":r[6]}</td>
+      <td class="num">${r[7]==null?"—":fmtMoney(r[7])}</td>
+      <td>${fmtDate(r[8])}</td><td>${fmtDate(r[9])}</td><td>${st}</td><td>${note}</td>
+    </tr>`;
+  }).join("");
+}
+
+/* ===== 筛选控件 ===== */
+function buildFilters(){
+  const countries = ["all"].concat(Object.keys(TRANSIT.reduce((m,r)=>{m[r[2]]=1;return m;},{})));
+  $("countryFilter").innerHTML = countries.map(c=>
+    `<span class="fchip ${state.country===c?'active':''}" data-c="${c}">${c==="all"?"全部":c}</span>`).join("");
+  $("countryFilter").querySelectorAll(".fchip").forEach(el=>{
+    el.addEventListener("click", ()=>{
+      state.country = el.dataset.c;
+      state.project = "all";
+      buildFilters();
+      renderAll();
+    });
+  });
+  // 项目选项随国家联动
+  const projs = TRANSIT.filter(r=> state.country==="all" || r[2]===state.country).map(r=>r[1]);
+  const uniq = ["all"].concat([...new Set(projs)]);
+  $("projectFilter").innerHTML = uniq.map(p=>
+    `<span class="fchip ${state.project===p?'active':''}" data-p="${p}">${p==="all"?"全部":p}</span>`).join("");
+  $("projectFilter").querySelectorAll(".fchip").forEach(el=>{
+    el.addEventListener("click", ()=>{
+      state.project = el.dataset.p;
+      buildFilters();
+      renderAll();
+    });
+  });
+}
+
+function renderAll(){
+  const list = filtered();
+  renderKPI(list);
+  renderEx(list);
+  renderDist(list);
+  renderWH();
+  renderBatchTable(list);
+  const parts = [];
+  if(state.country!=="all") parts.push(state.country);
+  if(state.project!=="all") parts.push(state.project);
+  if(state.kw.trim()) parts.push(`“${state.kw.trim()}”`);
+  $("filterInfo").textContent = (parts.length? "筛选：" + parts.join(" · ") + " → " : "全部数据 → ")
+    + list.length + " / " + TRANSIT.length + " 批";
+}
+
+$("kwInput").addEventListener("input", e=>{ state.kw = e.target.value; renderAll(); });
+$("resetBtn").addEventListener("click", ()=>{
+  state.country="all"; state.project="all"; state.kw="";
+  $("kwInput").value="";
+  buildFilters(); renderAll();
+});
+
+buildFilters();
+renderAll();
+</script>
+</body>
+</html>
