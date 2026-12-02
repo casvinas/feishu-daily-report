@@ -107,6 +107,9 @@ def as_text(v):
                 parts.append(str(it))
         return "".join(parts)
     if isinstance(v, dict):
+        # 公式文本字段可能是 {"type":1,"value":[{"text":"异常"}]} 或 {"type":1,"value":"异常"}
+        if "value" in v:
+            return as_text(v["value"])
         return v.get("text") or v.get("name") or ""
     return str(v)
 
@@ -170,7 +173,7 @@ def build_transit(token):
             over = int((now_ms - eta_ms) / 86400000)
         else:
             over = 9999
-        abnormal = as_text(pick(f, "是否正常")) == "异常"
+        abnormal = as_text(pick(f, "是否正常")).strip() == "异常"
         rows.append([
             as_text(pick(f, "批次")).strip(),
             as_text(pick(f, "项目")).strip(),
