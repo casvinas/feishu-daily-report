@@ -223,11 +223,19 @@ def build_warehouses(token):
 # ---------- 模板注入 ----------
 
 def render(transit, warehouses):
+    """把数据注入模板。
+
+    模板中已有 `const TRANSIT = [` 外层括号，因此这里只注入
+    逗号分隔的行/对象元素，不能再包一层完整的 [...]，
+    否则会变成双层数组，页面把整行数据当成一个值。
+    """
     with open(TEMPLATE, "r", encoding="utf-8") as fh:
         html = fh.read()
 
-    transit_js = json.dumps(transit, ensure_ascii=False, separators=(",", ":"))
-    wh_js = json.dumps(warehouses, ensure_ascii=False, separators=(",", ":"))
+    transit_js = ",\n".join(
+        json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in transit)
+    wh_js = ",\n".join(
+        json.dumps(w, ensure_ascii=False, separators=(",", ":")) for w in warehouses)
 
     html, n1 = re.subn(
         r"// @DATA:TRANSIT\n.*?// @DATA:TRANSIT_END",
