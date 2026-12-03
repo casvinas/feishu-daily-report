@@ -30,21 +30,23 @@ WAREHOUSE_TABLES = [
     ("中国江门仓", "tblyMFD9dq03HQ1k"),
 ]
 
-# (项目名, 采购下单表 table_id, 批次字段, 金额字段)
-# 注意：部分字段名内含换行符（如 "批次\n（运输）"），必须与表内字段完全一致
+# (项目名, 采购下单表 table_id, 批次字段, 金额字段, 体积字段)
+# 注意：部分字段名内含换行符（如 "批次\n（运输）"），必须与表内字段完全一致；
+# 体积字段各表写法不一（总体积m³ / 总体积m3 / 总体积 m3），按表逐一配置。
+# 采购表不做字段投影（全量拉取）：入仓时间等字段各表不一，投影会漏字段导致取不到值。
 PURCHASE_TABLES = [
-    ("马来", "tblqqeOkP1KHPXHV", "批次P", "人民币总价"),
-    ("马来俏贝丽", "tblr7DGojaokfJ3Q", "批次\n（运输）", "总价"),
-    ("越南俏贝丽", "tbli0jKvhEAn4QOf", "批次\n（运输）", "总价"),
-    ("泰国俏贝丽", "tblQnH6b8NSJicjr", "批次\n（运输）", "总价"),
-    ("菲律宾俏贝丽", "tblbcYT2O179ek5c", "批次\n（运输）", "总价"),
-    ("菲律宾尔木萄", "tbl223ato0BKTDCw", "发货批次\n/状态", "总金额"),
-    ("哈萨克", "tblZUSmBVptF4diV", "批次", "总价"),
-    ("俄罗斯", "tbl3ZM5IsfjuhO8j", "发货批次|状态", "总价"),
-    ("墨西哥", "tblvGhFkQcWwiItL", "发货批次/状态", "总金额"),
-    ("智利", "tblCodK0tLXqkRXF", "发货批次/状态", "总金额"),
-    ("巴西", "tblD6YDAfTgppb8x", "发货批次 /状态", "总金额"),
-    ("新顺顺", "tbljR7DhSX2Q9juW", "发货批次", "总金额"),
+    ("马来", "tblqqeOkP1KHPXHV", "批次P", "人民币总价", "总体积m³"),
+    ("马来俏贝丽", "tblr7DGojaokfJ3Q", "批次\n（运输）", "总价", "总体积m³"),
+    ("越南俏贝丽", "tbli0jKvhEAn4QOf", "批次\n（运输）", "总价", "总体积m³"),
+    ("泰国俏贝丽", "tblQnH6b8NSJicjr", "批次\n（运输）", "总价", "总体积m³"),
+    ("菲律宾俏贝丽", "tblbcYT2O179ek5c", "批次\n（运输）", "总价", "总体积m³"),
+    ("菲律宾尔木萄", "tbl223ato0BKTDCw", "发货批次\n/状态", "总金额", "总体积m3"),
+    ("哈萨克", "tblZUSmBVptF4diV", "批次", "总价", "总体积m3"),
+    ("俄罗斯", "tbl3ZM5IsfjuhO8j", "发货批次|状态", "总价", "总体积m3"),
+    ("墨西哥", "tblvGhFkQcWwiItL", "发货批次/状态", "总金额", "总体积m3"),
+    ("智利", "tblCodK0tLXqkRXF", "发货批次/状态", "总金额", "总体积m3"),
+    ("巴西", "tblD6YDAfTgppb8x", "发货批次 /状态", "总金额", "总体积 m3"),
+    ("新顺顺", "tbljR7DhSX2Q9juW", "发货批次", "总金额", "总体积m3"),
 ]
 
 BASE_URL = "https://open.feishu.cn/open-apis"
@@ -166,16 +168,20 @@ def pick(fields, *names):
     return None
 
 
-# 各采购表体积字段写法不一（总体积m³ / 总体积m3 / 总体积 m3），兜底用单件×数量
+# 各采购表体积字段写法不一（总体积m³ / 总体积m3 / 总体积 m3），按表配置优先，此处兜底
 TOTAL_VOL_FIELDS = ("总体积m³", "总体积m3", "总体积 m3", "总体积")
 UNIT_VOL_FIELDS = ("单件体积m³", "单件体积m3", "单件体积 m3")
 # 入仓/收货时间字段写法不一
 ARRIVAL_FIELDS = ("入库时间", "到中国仓时间", "到仓日期", "收货日期/取消日期",
-                  "收货日期|取消日期", "到仓日期 (1)")
+                  "收货日期|取消日期", "到仓日期 (1)", "收货日期")
 
 
-def record_volume(fields, qty):
-    v = as_number(pick(fields, *TOTAL_VOL_FIELDS))
+def record_volume(fields, qty, primary=None):
+    names = []
+    if primary:
+        names.append(primary)
+    names.extend(n for n in TOTAL_VOL_FIELDS if n not in names)
+    v = as_number(pick(fields, *names))
     if v is None:
         u = as_number(pick(fields, *UNIT_VOL_FIELDS))
         if u is not None:
@@ -275,10 +281,10 @@ def build_orders(token):
     """
     agg = {}
     failed = []
-    for proj, table_id, batch_field, amount_field in PURCHASE_TABLES:
+    for proj, table_id, batch_field, amount_field, vol_field in PURCHASE_TABLES:
         try:
-            items = search_all(token, table_id,
-                               [batch_field, "SKU号", "产品名称", "数量", amount_field])
+            # 全量拉取（不做字段投影）：体积/入仓时间字段各表不一，投影会漏掉导致取不到值
+            items = search_all(token, table_id)
         except FeishuError as e:
             failed.append(proj)
             print(f"  [skip] {proj}: {e}", file=sys.stderr)
@@ -294,7 +300,7 @@ def build_orders(token):
                 continue
             qty = as_number(f.get("数量")) or 0
             amt = as_number(f.get(amount_field)) or 0
-            vol = record_volume(f, qty)
+            vol = record_volume(f, qty, vol_field)
             arrive = record_arrival(f)
             key = (proj, batch, sku, name)
             if key in agg:
