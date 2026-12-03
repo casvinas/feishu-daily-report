@@ -127,6 +127,36 @@
   .ord-sum{margin-left:auto;font-size:11px;color:var(--blue-600);font-weight:600;}
   .ord-st{font-size:11px;font-weight:600;color:var(--gray-800);}
   .ord-eta{font-size:11px;color:var(--gray-600);font-weight:400;}
+
+  /* 搜索结果统计（在途 / 已入仓 / 已下单未发货） */
+  .stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px;}
+  .stat-card{border-radius:10px;border:1px solid var(--line);background:#fff;overflow:hidden;}
+  .stat-card.transit{border-color:var(--blue-200);}
+  .stat-card.warehouse{border-color:var(--teal-200);}
+  .stat-card.pending{border-color:var(--amber-200);}
+  .stat-head{padding:10px 14px;display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;}
+  .stat-card.transit .stat-head{background:var(--blue-50);color:var(--blue-800);}
+  .stat-card.warehouse .stat-head{background:var(--teal-50);color:var(--teal-800);}
+  .stat-card.pending .stat-head{background:var(--amber-50);color:var(--amber-600);}
+  .stat-head .cnt{margin-left:auto;font-size:11px;font-weight:400;opacity:.85;}
+  .stat-totals{padding:10px 14px 6px;font-size:12px;color:var(--gray-600);
+    display:flex;gap:14px;flex-wrap:wrap;border-bottom:1px dashed var(--line);}
+  .stat-totals b{font-size:16px;font-weight:600;color:var(--gray-800);font-variant-numeric:tabular-nums;}
+  .stat-card.transit .stat-totals b{color:var(--blue-800);}
+  .stat-card.warehouse .stat-totals b{color:var(--teal-600);}
+  .stat-card.pending .stat-totals b{color:var(--amber-600);}
+  .stat-rows{padding:6px 8px 10px;max-height:220px;overflow:auto;}
+  .stat-row{display:grid;grid-template-columns:1fr 52px 64px 52px;gap:6px;align-items:center;
+    padding:5px 8px;border-radius:6px;font-size:12px;cursor:pointer;font-variant-numeric:tabular-nums;}
+  .stat-row:hover{background:var(--gray-50);}
+  .stat-row.active{background:var(--blue-50);outline:1px solid var(--blue-200);}
+  .stat-row .r{text-align:right;}
+  .stat-row .p{font-weight:600;}
+  .stat-empty{padding:14px;font-size:12px;color:var(--gray-600);text-align:center;}
+  .stat-colhead{display:grid;grid-template-columns:1fr 52px 64px 52px;gap:6px;
+    padding:2px 8px 4px;font-size:10px;color:var(--gray-600);border-bottom:1px solid var(--line);}
+  .stat-colhead .r{text-align:right;}
+  .grp-bar{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;}
   .ord-wrap{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:8px;}
   .batch-link{cursor:pointer;color:var(--blue-600);}
   .batch-link:hover{text-decoration:underline;}
@@ -255,6 +285,9 @@
       <input id="ordInput" type="search" placeholder="如 QBL-MCB-30g、猫草棒、P723、BP008…">
       <span class="finfo" id="ordInfo"></span>
     </div>
+    <!-- 搜索结果统计：在途 / 已入仓 / 已下单未发货（含分国家明细，点击可筛选） -->
+    <div class="stat-grid" id="statGrid"></div>
+    <div class="grp-bar" id="grpBar"></div>
     <div id="ordResults"></div>
   </section>
 
@@ -406,7 +439,7 @@ const fmtDate = ms => {
 })();
 
 /* ===== 筛选状态 ===== */
-const state = { country:"all", project:"all", kw:"", ordQ:"" };
+const state = { country:"all", project:"all", kw:"", ordQ:"", ordProj:"all" };
 const COUNTRY_WH = {"巴西":["巴西仓"],"墨西哥":["墨西哥仓","中国江门仓"],"马来":["马来仓"],
   "哈萨克":["哈萨克仓"],"泰国":["泰国云仓"],"越南":["越南云仓"],"菲律宾":["菲律宾云仓"]};
 
@@ -609,7 +642,64 @@ function transitEtaMap(){
   return m;
 }
 
+function ordersSearchRows(){
+  const q = (state.ordQ || "").trim().toLowerCase();
+  if(!q) return ORDERS;
+  return ORDERS.filter(([p,b,s,n])=>
+    s.toLowerCase().includes(q) || n.toLowerCase().includes(q) ||
+    b.toLowerCase().includes(q) || p.toLowerCase().includes(q));
+}
+
+/* 搜索结果统计：在途 / 已入仓 / 已下单未发货，各含总量 + 分国家明细 */
+function renderStats(){
+  const grid = $("statGrid");
+  if(!ORDERS.length){ grid.innerHTML = ""; return; }
+  const etaMap = transitEtaMap();
+  const statusOf = b => etaMap[b] ? "transit" : (b === "未发货" ? "pending" : "warehouse");
+  const acc = {transit:{}, warehouse:{}, pending:{}};
+  const meta = {transit:{qty:0,amt:0,vol:0}, warehouse:{qty:0,amt:0,vol:0}, pending:{qty:0,amt:0,vol:0}};
+  ordersSearchRows().forEach(([p,b,s,n,q,a,v])=>{
+    const st = statusOf(b);
+    meta[st].qty += q; meta[st].amt += a; meta[st].vol += (v || 0);
+    const g = acc[st][p] || (acc[st][p] = {qty:0, amt:0, vol:0});
+    g.qty += q; g.amt += a; g.vol += (v || 0);
+  });
+  const cards = [
+    {k:"transit",   cls:"transit",   title:"在途"},
+    {k:"warehouse", cls:"warehouse", title:"已入仓"},
+    {k:"pending",   cls:"pending",   title:"已下单未发货"}
+  ];
+  grid.innerHTML = cards.map(c=>{
+    const m = meta[c.k];
+    const projs = Object.entries(acc[c.k]).sort((a,b)=>b[1].qty - a[1].qty);
+    const body = projs.length ? `
+      <div class="stat-colhead"><span>国家/项目</span><span class="r">数量</span><span class="r">金额</span><span class="r">体积</span></div>
+      <div class="stat-rows">${projs.map(([p,g])=>`
+        <div class="stat-row ${state.ordProj===p?'active':''}" data-p="${p}">
+          <span class="p">${p}</span>
+          <span class="r">${fmtInt(g.qty)}</span>
+          <span class="r">${fmtMoney(g.amt)}</span>
+          <span class="r">${fmtVol(g.vol)}</span>
+        </div>`).join("")}</div>`
+      : `<div class="stat-empty">无数据</div>`;
+    return `<div class="stat-card ${c.cls}">
+      <div class="stat-head">${c.title}<span class="cnt">${projs.length} 个国家/项目</span></div>
+      <div class="stat-totals">
+        <span>总数量 <b>${fmtInt(m.qty)}</b></span>
+        <span>总金额 <b>${fmtMoney(m.amt)}</b></span>
+        <span>总体积 <b>${fmtVol(m.vol)}</b> m³</span>
+      </div>${body}</div>`;
+  }).join("");
+  grid.querySelectorAll(".stat-row").forEach(el=>{
+    el.addEventListener("click", ()=>{
+      state.ordProj = (state.ordProj === el.dataset.p) ? "all" : el.dataset.p;
+      renderOrders();
+    });
+  });
+}
+
 function renderOrders(){
+  renderStats();
   const q = (state.ordQ || "").trim().toLowerCase();
   const box = $("ordResults");
   const etaMap = transitEtaMap();
@@ -617,12 +707,21 @@ function renderOrders(){
     box.innerHTML = '<div class="ex-empty">SKU 数据尚未拉取：请确认飞书应用已被授权全部数据表后，重新运行工作流生成。</div>';
     $("ordCount").textContent = "0";
     $("ordInfo").textContent = "";
+    $("grpBar").innerHTML = "";
     return;
   }
+  // 国家/项目筛选 chips（随当前搜索联动；空搜索时也可按国家筛选批次索引）
+  const projects = [...new Set(ordersSearchRows().map(r=>r[0]))].sort();
+  $("grpBar").innerHTML = [`<span class="fchip ${state.ordProj==='all'?'active':''}" data-p="all">全部国家/项目</span>`]
+    .concat(projects.map(p=>`<span class="fchip ${state.ordProj===p?'active':''}" data-p="${p}">${p}</span>`)).join("");
+  $("grpBar").querySelectorAll(".fchip").forEach(el=>{
+    el.addEventListener("click", ()=>{ state.ordProj = el.dataset.p; renderOrders(); });
+  });
   if(!q){
-    // 批次索引：在途批次优先
+    // 批次索引：在途批次优先（支持国家/项目筛选）
     const byBatch = new Map();
-    ORDERS.forEach(([p,b,s,n,qty,amt,vol,arr])=>{
+    ordersSearchRows().filter(r => state.ordProj === "all" || r[0] === state.ordProj)
+      .forEach(([p,b,s,n,qty,amt,vol,arr])=>{
       const k = p + "\u0001" + b;
       let g = byBatch.get(k);
       if(!g){ g = {p, b, skus:0, qty:0, amt:0, vol:0, arr:0}; byBatch.set(k, g); }
@@ -660,10 +759,8 @@ function renderOrders(){
     });
     return;
   }
-  // 检索：SKU号 / 产品名称 / 批次号 / 项目，均支持模糊包含
-  const hit = ORDERS.filter(([p,b,s,n])=>
-    s.toLowerCase().includes(q) || n.toLowerCase().includes(q) ||
-    b.toLowerCase().includes(q) || p.toLowerCase().includes(q));
+  // 检索：SKU号 / 产品名称 / 批次号 / 项目，均支持模糊包含；再按国家/项目筛选
+  const hit = ordersSearchRows().filter(r => state.ordProj === "all" || r[0] === state.ordProj);
   if(!hit.length){
     box.innerHTML = `<div class="ex-empty">“${state.ordQ.trim()}” 无匹配的 SKU / 批次</div>`;
     $("ordCount").textContent = "0";
@@ -685,7 +782,8 @@ function renderOrders(){
     return tier(a) - tier(b) || a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
   });
   $("ordCount").textContent = hit.length;
-  $("ordInfo").textContent = `“${state.ordQ.trim()}” → ${hit.length} 条 SKU记录 · ${glist.length} 个批次 · 在途/未发货优先`;
+  $("ordInfo").textContent = `“${state.ordQ.trim()}” → ${hit.length} 条 SKU记录 · ${glist.length} 个批次 · 在途/未发货优先`
+    + (state.ordProj !== "all" ? ` · 已筛选 ${state.ordProj}` : "");
   box.innerHTML = glist.map(g=>{
     const {p, b, rows} = g;
     const tq = rows.reduce((s,r)=>s + r[4], 0);
@@ -764,7 +862,7 @@ $("resetBtn").addEventListener("click", ()=>{
   $("kwInput").value="";
   buildFilters(); renderAll();
 });
-$("ordInput").addEventListener("input", e=>{ state.ordQ = e.target.value; renderOrders(); });
+$("ordInput").addEventListener("input", e=>{ state.ordQ = e.target.value; state.ordProj = "all"; renderOrders(); });
 
 buildFilters();
 renderAll();
