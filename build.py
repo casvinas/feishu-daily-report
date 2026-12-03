@@ -166,6 +166,27 @@ def pick(fields, *names):
     return None
 
 
+# 各采购表体积字段写法不一（总体积m³ / 总体积m3 / 总体积 m3），兜底用单件×数量
+TOTAL_VOL_FIELDS = ("总体积m³", "总体积m3", "总体积 m3", "总体积")
+UNIT_VOL_FIELDS = ("单件体积m³", "单件体积m3", "单件体积 m3")
+# 入仓/收货时间字段写法不一
+ARRIVAL_FIELDS = ("入库时间", "到中国仓时间", "到仓日期", "收货日期/取消日期",
+                  "收货日期|取消日期", "到仓日期 (1)")
+
+
+def record_volume(fields, qty):
+    v = as_number(pick(fields, *TOTAL_VOL_FIELDS))
+    if v is None:
+        u = as_number(pick(fields, *UNIT_VOL_FIELDS))
+        if u is not None:
+            v = u * (qty or 0)
+    return v or 0
+
+
+def record_arrival(fields):
+    return as_ms(pick(fields, *ARRIVAL_FIELDS))
+
+
 def norm_country(country, project):
     c = as_text(country).strip()
     if c in COUNTRY_MAP:
@@ -273,20 +294,25 @@ def build_orders(token):
                 continue
             qty = as_number(f.get("数量")) or 0
             amt = as_number(f.get(amount_field)) or 0
+            vol = record_volume(f, qty)
+            arrive = record_arrival(f)
             key = (proj, batch, sku, name)
             if key in agg:
-                agg[key][0] += qty
-                agg[key][1] += amt
+                e = agg[key]
+                e[0] += qty
+                e[1] += amt
+                e[2] += vol
+                e[3] = max(e[3], arrive)
             else:
-                agg[key] = [qty, amt]
+                agg[key] = [qty, amt, vol, arrive]
     if failed:
         print(f"WARNING: {len(failed)}/{len(PURCHASE_TABLES)} 张采购表拉取失败: {', '.join(failed)}",
               file=sys.stderr)
         if len(failed) == len(PURCHASE_TABLES):
             print("HINT: 应用无权访问采购下单表 — 请在多维表格「分享 → 文档应用」中为应用勾选全部数据表后重试。",
                   file=sys.stderr)
-    rows = [[p, b, s, n, round(q, 2), round(a, 2)]
-            for (p, b, s, n), (q, a) in agg.items()]
+    rows = [[p, b, s, n, round(q, 2), round(a, 2), round(v, 4), arr]
+            for (p, b, s, n), (q, a, v, arr) in agg.items()]
     rows.sort(key=lambda r: (r[0], r[1], r[2]))
     return rows
 
@@ -351,6 +377,12 @@ def render(transit, warehouses, orders):
     html = _inject(html, "// @DATA:TRANSIT\n", "// @DATA:TRANSIT_END", _json_block(transit))
     html = _inject(html, "// @DATA:WAREHOUSES\n", "// @DATA:WAREHOUSES_END", _json_block(warehouses))
     html = _inject(html, "// @DATA:ORDERS\n", "// @DATA:ORDERS_END", _json_block(orders))
+
+    stamp = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
+    token = 'const GENERATED_AT = "PENDING";'
+    if token not in html:
+        raise SystemExit("GENERATED_AT placeholder not found in template")
+    html = html.replace(token, f'const GENERATED_AT = "{stamp}";', 1)
 
     with open(OUTPUT, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(html)

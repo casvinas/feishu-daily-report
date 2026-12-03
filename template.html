@@ -125,6 +125,8 @@
   .ord-group-head{background:var(--blue-50);padding:8px 12px;display:flex;gap:10px;
     align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--blue-200);}
   .ord-sum{margin-left:auto;font-size:11px;color:var(--blue-600);font-weight:600;}
+  .ord-st{font-size:11px;font-weight:600;color:var(--gray-800);}
+  .ord-eta{font-size:11px;color:var(--gray-600);font-weight:400;}
   .ord-wrap{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:8px;}
   .batch-link{cursor:pointer;color:var(--blue-600);}
   .batch-link:hover{text-decoration:underline;}
@@ -174,7 +176,7 @@
   <header class="card">
     <h1>跨境物流在途 &amp; 库存日报</h1>
     <div class="meta">
-      <div><b id="today"></b> · 数据截至生成时刻</div>
+      <div><b id="today"></b> · 数据截至 <b id="genTime" style="color:var(--blue-600);"></b></div>
       <a class="src" href="https://blcl2026.feishu.cn/base/EAhPbXgP8aMWujsGzZjclNW6nZz?table=tbl4rKRsVs7pAq3M&view=vewFwPhaAM" target="_blank">数据来源：飞书多维表格（在途数据统计表 + 各仓库存汇总表）</a>
     </div>
   </header>
@@ -263,6 +265,8 @@
 
 <script>
 /* ===== 数据快照（来自飞书多维表格） ===== */
+/* 页面生成时间（build.py 注入，北京时间） */
+const GENERATED_AT = "PENDING";
 /* 在途: [批次, 项目, 国家, 运输方式, 物流商, 箱数, 体积, 货值, 装柜时间ms, 预计派仓ms, 超出日期, 异常, 备注]
    装柜/预计派仓为 0 表示未装柜；超出日期 9999 表示未装柜（公式异常值） */
 const TRANSIT = [
@@ -369,7 +373,8 @@ const WAREHOUSES = [
 // @DATA:WAREHOUSES_END
 ];
 
-/* 采购下单 SKU 明细: [项目, 批次, SKU, 产品名称, 数量, 金额]（由 build.py 聚合注入） */
+/* 采购下单 SKU 明细: [项目, 批次, SKU, 产品名称, 数量, 金额, 体积m³, 入仓时间ms]
+   （由 build.py 聚合注入；体积/入仓时间兼容各表不同字段名） */
 const ORDERS = [
 // @DATA:ORDERS
 // @DATA:ORDERS_END
@@ -395,6 +400,7 @@ const fmtDate = ms => {
   const d = new Date();
   const wk = ["日","一","二","三","四","五","六"][d.getDay()];
   $("today").textContent = d.getFullYear() + "年" + (d.getMonth()+1) + "月" + d.getDate() + "日 · 周" + wk;
+  $("genTime").textContent = GENERATED_AT;   // build.py 注入的生成时间
 })();
 
 /* ===== 筛选状态 ===== */
@@ -595,9 +601,16 @@ function renderBatchTable(list){
 }
 
 /* ===== 批次 · SKU 明细与检索 ===== */
+function transitEtaMap(){
+  const m = {};
+  TRANSIT.forEach(r=>{ if(r[9]) m[r[0]] = r[9]; });   // 批次 → 预计派仓时间
+  return m;
+}
+
 function renderOrders(){
   const q = (state.ordQ || "").trim().toLowerCase();
   const box = $("ordResults");
+  const etaMap = transitEtaMap();
   if(!ORDERS.length){
     box.innerHTML = '<div class="ex-empty">SKU 数据尚未拉取：请确认飞书应用已被授权全部数据表后，重新运行工作流生成。</div>';
     $("ordCount").textContent = "0";
@@ -605,25 +618,34 @@ function renderOrders(){
     return;
   }
   if(!q){
-    // 批次索引：每个批次一行，点击展开 SKU 明细
+    // 批次索引：在途批次优先
     const byBatch = new Map();
-    ORDERS.forEach(([p,b,s,n,qty,amt])=>{
+    ORDERS.forEach(([p,b,s,n,qty,amt,vol,arr])=>{
       const k = p + "\u0001" + b;
       let g = byBatch.get(k);
-      if(!g){ g = {p, b, skus:0, qty:0, amt:0}; byBatch.set(k, g); }
+      if(!g){ g = {p, b, skus:0, qty:0, amt:0, vol:0, arr:0}; byBatch.set(k, g); }
       g.skus++; g.qty += qty; g.amt += amt;
+      g.vol += (vol || 0); g.arr = Math.max(g.arr, arr || 0);
     });
-    const list = [...byBatch.values()].sort((a,b)=>
-      a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b));
+    const list = [...byBatch.values()].sort((a,b)=>{
+      const ta = etaMap[a.b] ? 0 : 1, tb = etaMap[b.b] ? 0 : 1;
+      return ta - tb || a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
+    });
     $("ordCount").textContent = list.length;
-    $("ordInfo").textContent = `共 ${list.length} 个批次 · ${ORDERS.length} 条 SKU记录 · 点击批次或输入关键词检索`;
+    $("ordInfo").textContent = `共 ${list.length} 个批次 · ${ORDERS.length} 条 SKU记录 · 在途优先 · 点击批次或输入关键词检索`;
     box.innerHTML = `<div class="ord-wrap"><table class="bt-table">
-      <thead><tr><th>批次</th><th>项目</th><th class="num">SKU 数</th>
-      <th class="num">合计数量</th><th class="num">合计金额</th></tr></thead><tbody>
-      ${list.map(g=>`<tr class="ord-batch-row" data-b="${g.b}">
-        <td><b class="batch-link">${g.b}</b></td><td>${g.p}</td>
-        <td class="num">${g.skus}</td><td class="num">${fmtInt(g.qty)}</td>
-        <td class="num">${fmtMoney(g.amt)}</td></tr>`).join("")}
+      <thead><tr><th>批次</th><th>项目</th><th>状态</th><th class="num">SKU 数</th>
+      <th class="num">合计数量</th><th class="num">合计金额</th><th class="num">合计体积 m³</th></tr></thead><tbody>
+      ${list.map(g=>{
+        const eta = etaMap[g.b];
+        const st = eta
+          ? '<span class="st-late">在途</span> <span class="ord-eta">预计入仓 ' + fmtDate(eta) + '</span>'
+          : '<span class="st-ok2">已入仓</span>' + (g.arr ? ' <span class="ord-eta">' + fmtDate(g.arr) + '</span>' : '');
+        return `<tr class="ord-batch-row" data-b="${g.b}">
+          <td><b class="batch-link">${g.b}</b></td><td>${g.p}</td><td>${st}</td>
+          <td class="num">${g.skus}</td><td class="num">${fmtInt(g.qty)}</td>
+          <td class="num">${fmtMoney(g.amt)}</td><td class="num">${fmtVol(g.vol)}</td></tr>`;
+      }).join("")}
       </tbody></table></div>`;
     box.querySelectorAll(".ord-batch-row").forEach(tr=>{
       tr.addEventListener("click", ()=>{
@@ -644,31 +666,45 @@ function renderOrders(){
     $("ordInfo").textContent = `“${state.ordQ.trim()}” → 0 条`;
     return;
   }
-  // 按 项目+批次 分组展示
+  // 按 项目+批次 分组，在途批次优先
   const groups = new Map();
   hit.forEach(r=>{
     const k = r[0] + "\u0001" + r[1];
     if(!groups.has(k)) groups.set(k, []);
     groups.get(k).push(r);
   });
-  const glist = [...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0],"zh"));
-  $("ordCount").textContent = hit.length;
-  $("ordInfo").textContent = `“${state.ordQ.trim()}” → ${hit.length} 条 SKU记录 · ${glist.length} 个批次`;
-  box.innerHTML = glist.map(([k, rows])=>{
+  const glist = [...groups.entries()].map(([k, rows])=>{
     const [p, b] = k.split("\u0001");
+    return {p, b, rows};
+  }).sort((a,b)=>{
+    const ta = etaMap[a.b] ? 0 : 1, tb = etaMap[b.b] ? 0 : 1;
+    return ta - tb || a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
+  });
+  $("ordCount").textContent = hit.length;
+  $("ordInfo").textContent = `“${state.ordQ.trim()}” → ${hit.length} 条 SKU记录 · ${glist.length} 个批次 · 在途优先`;
+  box.innerHTML = glist.map(g=>{
+    const {p, b, rows} = g;
     const tq = rows.reduce((s,r)=>s + r[4], 0);
     const ta = rows.reduce((s,r)=>s + r[5], 0);
+    const tv = rows.reduce((s,r)=>s + (r[6] || 0), 0);
+    const arr = rows.reduce((s,r)=>Math.max(s, r[7] || 0), 0);
+    const eta = etaMap[b];
+    const st = eta
+      ? '<span class="st-late">在途</span> · 预计入仓 ' + fmtDate(eta)
+      : '<span class="st-ok2">已入仓</span>' + (arr ? ' · 入仓 ' + fmtDate(arr) : ' · 入仓时间 —');
     rows.sort((x,y)=>x[2].localeCompare(y[2]));
     return `<div class="ord-group">
       <div class="ord-group-head">
         <span class="ex-batch">${b}</span><span class="ex-country">${p}</span>
-        <span class="ord-sum">${rows.length} 个SKU · 合计数量 ${fmtInt(tq)} · 合计金额 ${fmtMoney(ta)}</span>
+        <span class="ord-st">${st}</span>
+        <span class="ord-sum">${rows.length} 个SKU · 合计数量 ${fmtInt(tq)} · 合计金额 ${fmtMoney(ta)} · 合计体积 ${fmtVol(tv)} m³</span>
       </div>
       <table class="detail-table">
-        <thead><tr><th>SKU号</th><th>产品名称</th><th class="num">数量</th><th class="num">金额</th></tr></thead>
+        <thead><tr><th>SKU号</th><th>产品名称</th><th class="num">数量</th><th class="num">金额</th><th class="num">体积 m³</th></tr></thead>
         <tbody>${rows.map(r=>`<tr>
           <td>${r[2]}</td><td>${r[3]}</td>
           <td class="num">${fmtInt(r[4])}</td><td class="num">${fmtMoney(r[5])}</td>
+          <td class="num">${r[6] == null || r[6] === 0 ? "—" : fmtVol(r[6])}</td>
         </tr>`).join("")}</tbody>
       </table></div>`;
   }).join("");
