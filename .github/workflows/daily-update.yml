@@ -48,7 +48,13 @@ jobs:
             echo "index.html 无变化"
           else
             git commit -m "chore: 每日数据更新 $(date -u +%Y-%m-%d)"
-            git push
+            # 远端可能有网页端并发提交：先 rebase 集成再推；仍失败则不阻断 Pages 部署
+            if git pull --rebase origin main && git push origin main; then
+              echo "已推送到 main"
+            else
+              git rebase --abort 2>/dev/null || true
+              echo "::warning::推送 main 失败（远端有并发提交），站点将仅通过 Pages 部署更新"
+            fi
           fi
 
       - name: 准备 GitHub Pages 产物
