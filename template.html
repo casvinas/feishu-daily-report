@@ -146,6 +146,8 @@
   .detail-row td{background:#FAFBFD;padding:0 10px 10px;}
   .detail-table{width:100%;border-collapse:collapse;font-size:11.5px;}
   .detail-table th{background:var(--gray-50);color:var(--gray-600);font-weight:600;padding:6px 8px;text-align:left;}
+  /* 表头数字列必须与数值列同为右对齐（覆盖 th 的 text-align:left） */
+  .bt-table th.num, .detail-table th.num{text-align:right;}
   .detail-table td{padding:6px 8px;border-bottom:1px solid var(--line);}
   .detail-table tr:last-child td{border-bottom:none;}
   .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:-1px;}
@@ -628,11 +630,11 @@ function renderOrders(){
       g.vol += (vol || 0); g.arr = Math.max(g.arr, arr || 0);
     });
     const list = [...byBatch.values()].sort((a,b)=>{
-      const ta = etaMap[a.b] ? 0 : 1, tb = etaMap[b.b] ? 0 : 1;
-      return ta - tb || a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
+      const tier = x => etaMap[x.b] ? 0 : (x.b === "未发货" ? 1 : 2);
+      return tier(a) - tier(b) || a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
     });
     $("ordCount").textContent = list.length;
-    $("ordInfo").textContent = `共 ${list.length} 个批次 · ${ORDERS.length} 条 SKU记录 · 在途优先 · 点击批次或输入关键词检索`;
+    $("ordInfo").textContent = `共 ${list.length} 个批次 · ${ORDERS.length} 条 SKU记录 · 在途/未发货优先 · 点击批次或输入关键词检索`;
     box.innerHTML = `<div class="ord-wrap"><table class="bt-table">
       <thead><tr><th>批次</th><th>项目</th><th>状态</th><th class="num">SKU 数</th>
       <th class="num">合计数量</th><th class="num">合计金额</th><th class="num">合计体积 m³</th></tr></thead><tbody>
@@ -640,7 +642,9 @@ function renderOrders(){
         const eta = etaMap[g.b];
         const st = eta
           ? '<span class="st-late">在途</span> <span class="ord-eta">预计入仓 ' + fmtDate(eta) + '</span>'
-          : '<span class="st-ok2">已入仓</span>' + (g.arr ? ' <span class="ord-eta">' + fmtDate(g.arr) + '</span>' : '');
+          : g.b === "未发货"
+            ? '<span class="st-warn">已下单未发货</span>'
+            : '<span class="st-ok2">已入仓</span>' + (g.arr ? ' <span class="ord-eta">' + fmtDate(g.arr) + '</span>' : '');
         return `<tr class="ord-batch-row" data-b="${g.b}">
           <td><b class="batch-link">${g.b}</b></td><td>${g.p}</td><td>${st}</td>
           <td class="num">${g.skus}</td><td class="num">${fmtInt(g.qty)}</td>
@@ -677,11 +681,11 @@ function renderOrders(){
     const [p, b] = k.split("\u0001");
     return {p, b, rows};
   }).sort((a,b)=>{
-    const ta = etaMap[a.b] ? 0 : 1, tb = etaMap[b.b] ? 0 : 1;
-    return ta - tb || a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
+    const tier = x => etaMap[x.b] ? 0 : (x.b === "未发货" ? 1 : 2);
+    return tier(a) - tier(b) || a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
   });
   $("ordCount").textContent = hit.length;
-  $("ordInfo").textContent = `“${state.ordQ.trim()}” → ${hit.length} 条 SKU记录 · ${glist.length} 个批次 · 在途优先`;
+  $("ordInfo").textContent = `“${state.ordQ.trim()}” → ${hit.length} 条 SKU记录 · ${glist.length} 个批次 · 在途/未发货优先`;
   box.innerHTML = glist.map(g=>{
     const {p, b, rows} = g;
     const tq = rows.reduce((s,r)=>s + r[4], 0);
@@ -691,7 +695,9 @@ function renderOrders(){
     const eta = etaMap[b];
     const st = eta
       ? '<span class="st-late">在途</span> · 预计入仓 ' + fmtDate(eta)
-      : '<span class="st-ok2">已入仓</span>' + (arr ? ' · 入仓 ' + fmtDate(arr) : ' · 入仓时间 —');
+      : b === "未发货"
+        ? '<span class="st-warn">已下单未发货</span>'
+        : '<span class="st-ok2">已入仓</span>' + (arr ? ' · 入仓 ' + fmtDate(arr) : ' · 入仓时间 —');
     rows.sort((x,y)=>x[2].localeCompare(y[2]));
     return `<div class="ord-group">
       <div class="ord-group-head">

@@ -293,7 +293,7 @@ def build_orders(token):
             f = item.get("fields") or {}
             batch = as_text(f.get(batch_field)).strip()
             if not batch:
-                continue
+                batch = "未发货"        # 批次字段为空 = 已下单未发货，仍需统计
             sku = as_text(f.get("SKU号")).strip()
             name = as_text(f.get("产品名称")).strip()
             if not sku and not name:
