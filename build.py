@@ -274,6 +274,11 @@ def build_warehouses(token):
     return warehouses
 
 
+# 批次字段的这些取值统一归入「未发货」组（已下单未发货）：
+# 空 = 未填；「未发货」「在中国仓」= 墨西哥采购下单表内的状态标注，货尚未发出
+PENDING_BATCH_VALUES = {"未发货", "在中国仓"}
+
+
 def build_orders(token):
     """拉取 12 张采购下单表，按 (项目, 批次, SKU, 名称) 聚合数量与金额。
 
@@ -293,8 +298,8 @@ def build_orders(token):
         for item in items:
             f = item.get("fields") or {}
             batch = as_text(f.get(batch_field)).strip()
-            if not batch:
-                batch = "未发货"        # 批次字段为空 = 已下单未发货，仍需统计
+            if not batch or batch in PENDING_BATCH_VALUES:
+                batch = "未发货"        # 空/未发货/在中国仓 = 已下单未发货，仍需统计
             sku = as_text(f.get("SKU号")).strip()
             name = as_text(f.get("产品名称")).strip()
             if not sku and not name:
