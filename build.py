@@ -30,23 +30,24 @@ WAREHOUSE_TABLES = [
     ("中国江门仓", "tblyMFD9dq03HQ1k"),
 ]
 
-# (项目名, 采购下单表 table_id, 批次字段, 金额字段, 体积字段)
+# (项目名, 采购下单表 table_id, 批次字段, 金额字段, 体积字段, 项目细分字段 or None)
 # 注意：部分字段名内含换行符（如 "批次\n（运输）"），必须与表内字段完全一致；
 # 体积字段各表写法不一（总体积m³ / 总体积m3 / 总体积 m3），按表逐一配置。
+# 项目细分字段：字段值含「俏贝丽」时，该项目归为「墨西哥俏贝丽」（与「墨西哥」分列）。
 # 采购表不做字段投影（全量拉取）：入仓时间等字段各表不一，投影会漏字段导致取不到值。
 PURCHASE_TABLES = [
-    ("马来", "tblqqeOkP1KHPXHV", "批次P", "人民币总价", "总体积m³"),
-    ("马来俏贝丽", "tblr7DGojaokfJ3Q", "批次\n（运输）", "总价", "总体积m³"),
-    ("越南俏贝丽", "tbli0jKvhEAn4QOf", "批次\n（运输）", "总价", "总体积m³"),
-    ("泰国俏贝丽", "tblQnH6b8NSJicjr", "批次\n（运输）", "总价", "总体积m³"),
-    ("菲律宾俏贝丽", "tblbcYT2O179ek5c", "批次\n（运输）", "总价", "总体积m³"),
-    ("菲律宾尔木萄", "tbl223ato0BKTDCw", "发货批次\n/状态", "总金额", "总体积m3"),
-    ("哈萨克", "tblZUSmBVptF4diV", "批次", "总价", "总体积m3"),
-    ("俄罗斯", "tbl3ZM5IsfjuhO8j", "发货批次|状态", "总价", "总体积m3"),
-    ("墨西哥", "tblvGhFkQcWwiItL", "发货批次/状态", "总金额", "总体积m3"),
-    ("智利", "tblCodK0tLXqkRXF", "发货批次/状态", "总金额", "总体积m3"),
-    ("巴西", "tblD6YDAfTgppb8x", "发货批次 /状态", "总金额", "总体积 m3"),
-    ("新顺顺", "tbljR7DhSX2Q9juW", "发货批次", "总金额", "总体积m3"),
+    ("马来", "tblqqeOkP1KHPXHV", "批次P", "人民币总价", "总体积m³", None),
+    ("马来俏贝丽", "tblr7DGojaokfJ3Q", "批次\n（运输）", "总价", "总体积m³", None),
+    ("越南俏贝丽", "tbli0jKvhEAn4QOf", "批次\n（运输）", "总价", "总体积m³", None),
+    ("泰国俏贝丽", "tblQnH6b8NSJicjr", "批次\n（运输）", "总价", "总体积m³", None),
+    ("菲律宾俏贝丽", "tblbcYT2O179ek5c", "批次\n（运输）", "总价", "总体积m³", None),
+    ("菲律宾尔木萄", "tbl223ato0BKTDCw", "发货批次\n/状态", "总金额", "总体积m3", None),
+    ("哈萨克", "tblZUSmBVptF4diV", "批次", "总价", "总体积m3", None),
+    ("俄罗斯", "tbl3ZM5IsfjuhO8j", "发货批次|状态", "总价", "总体积m3", None),
+    ("墨西哥", "tblvGhFkQcWwiItL", "发货批次/状态", "总金额", "总体积m3", "墨西哥项目"),
+    ("智利", "tblCodK0tLXqkRXF", "发货批次/状态", "总金额", "总体积m3", None),
+    ("巴西", "tblD6YDAfTgppb8x", "发货批次 /状态", "总金额", "总体积 m3", None),
+    ("新顺顺", "tbljR7DhSX2Q9juW", "发货批次", "总金额", "总体积m3", None),
 ]
 
 BASE_URL = "https://open.feishu.cn/open-apis"
@@ -281,7 +282,7 @@ def build_orders(token):
     """
     agg = {}
     failed = []
-    for proj, table_id, batch_field, amount_field, vol_field in PURCHASE_TABLES:
+    for proj, table_id, batch_field, amount_field, vol_field, split_field in PURCHASE_TABLES:
         try:
             # 全量拉取（不做字段投影）：体积/入仓时间字段各表不一，投影会漏掉导致取不到值
             items = search_all(token, table_id)
@@ -298,11 +299,15 @@ def build_orders(token):
             name = as_text(f.get("产品名称")).strip()
             if not sku and not name:
                 continue
+            # 项目细分：如墨西哥表内「墨西哥项目」标注俏贝丽 → 归为墨西哥俏贝丽
+            proj_label = proj
+            if split_field and "俏贝丽" in as_text(f.get(split_field)):
+                proj_label = "墨西哥俏贝丽"
             qty = as_number(f.get("数量")) or 0
             amt = as_number(f.get(amount_field)) or 0
             vol = record_volume(f, qty, vol_field)
             arrive = record_arrival(f)
-            key = (proj, batch, sku, name)
+            key = (proj_label, batch, sku, name)
             if key in agg:
                 e = agg[key]
                 e[0] += qty
