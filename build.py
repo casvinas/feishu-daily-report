@@ -140,7 +140,7 @@ def as_number(v):
     if v is None or isinstance(v, bool):
         return None
     if isinstance(v, (int, float)):
-        return v
+        return v if v == v and abs(v) != float("inf") else None   # 拒绝 NaN/Inf
     if isinstance(v, list):
         return as_number(v[0]) if v else None
     if isinstance(v, dict):
@@ -148,7 +148,8 @@ def as_number(v):
             return as_number(v["value"])
         return None
     try:
-        return float(v)
+        f = float(v)
+        return f if f == f and abs(f) != float("inf") else None
     except (TypeError, ValueError):
         return None
 
@@ -292,6 +293,51 @@ def build_orders(token):
 
 # ---------- 模板注入 ----------
 
+def _sanitize(o):
+    """把非有限浮点数（NaN/Inf）换成 None，避免输出无效的 JS 字面量。"""
+    if isinstance(o, float) and (o != o or abs(o) == float("inf")):
+        return None
+    if isinstance(o, list):
+        return [_sanitize(x) for x in o]
+    if isinstance(o, dict):
+        return {k: _sanitize(v) for k, v in o.items()}
+    return o
+
+
+def _json_block(rows):
+    r"""把数据行序列化为 JS 数组元素（逗号分隔，不含外层括号）。
+
+    1. `</` 转义为 `<\/`，防止数据中的 `</script>` 提前闭合脚本块；
+    2. 自检 JSON 严格可解析（拒绝 NaN），保证注入后不是坏数据。
+    """
+    rows = _sanitize(rows)
+    txt = ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows)
+    txt = txt.replace("</", "<\\/")
+    if rows:
+        def _reject(name):
+            raise ValueError(f"non-finite number: {name}")
+        try:
+            json.loads("[" + txt + "]", parse_constant=_reject)
+        except ValueError as e:
+            raise SystemExit(f"Generated block is not valid JSON: {e}")
+    return txt
+
+
+def _inject(html, start_marker, end_marker, payload):
+    """在标记之间注入数据。
+
+    必须用字符串切片而不是 re.sub 的替换串：替换串会把 JSON 里的
+    `\\n`、`\\t`、`\\uXXXX` 等转义序列还原成真实字符，从而把 JS
+    字符串拆断，导致整段脚本解析失败（页面全空）。
+    """
+    try:
+        s = html.index(start_marker) + len(start_marker)
+        e = html.index(end_marker, s)
+    except ValueError:
+        raise SystemExit(f"Template markers not found: {start_marker}")
+    return html[:s] + "\n" + payload + "\n" + html[e:]
+
+
 def render(transit, warehouses, orders):
     """把数据注入模板。
 
@@ -302,27 +348,9 @@ def render(transit, warehouses, orders):
     with open(TEMPLATE, "r", encoding="utf-8") as fh:
         html = fh.read()
 
-    transit_js = ",\n".join(
-        json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in transit)
-    wh_js = ",\n".join(
-        json.dumps(w, ensure_ascii=False, separators=(",", ":")) for w in warehouses)
-    orders_js = ",\n".join(
-        json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in orders)
-
-    html, n1 = re.subn(
-        r"// @DATA:TRANSIT\n.*?// @DATA:TRANSIT_END",
-        "// @DATA:TRANSIT\n" + transit_js + "\n// @DATA:TRANSIT_END",
-        html, count=1, flags=re.S)
-    html, n2 = re.subn(
-        r"// @DATA:WAREHOUSES\n.*?// @DATA:WAREHOUSES_END",
-        "// @DATA:WAREHOUSES\n" + wh_js + "\n// @DATA:WAREHOUSES_END",
-        html, count=1, flags=re.S)
-    html, n3 = re.subn(
-        r"// @DATA:ORDERS\n.*?// @DATA:ORDERS_END",
-        "// @DATA:ORDERS\n" + orders_js + "\n// @DATA:ORDERS_END",
-        html, count=1, flags=re.S)
-    if n1 != 1 or n2 != 1 or n3 != 1:
-        raise SystemExit(f"Template markers not found (transit={n1}, warehouses={n2}, orders={n3})")
+    html = _inject(html, "// @DATA:TRANSIT\n", "// @DATA:TRANSIT_END", _json_block(transit))
+    html = _inject(html, "// @DATA:WAREHOUSES\n", "// @DATA:WAREHOUSES_END", _json_block(warehouses))
+    html = _inject(html, "// @DATA:ORDERS\n", "// @DATA:ORDERS_END", _json_block(orders))
 
     with open(OUTPUT, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(html)
