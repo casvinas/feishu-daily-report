@@ -115,6 +115,20 @@
   .st-ok2{color:var(--teal-600);font-weight:600;}
   .note-cell{max-width:220px;overflow:hidden;text-overflow:ellipsis;color:var(--gray-600);font-size:11px;}
 
+  /* SKU 明细与检索 */
+  .ord-toolbar{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap;}
+  #ordInput{flex:1;min-width:260px;max-width:460px;border:1px solid var(--gray-200);
+    border-radius:14px;padding:7px 14px;font-size:13px;outline:none;
+    font-family:inherit;background:#fff;}
+  #ordInput:focus{border-color:var(--blue-600);box-shadow:0 0 0 3px var(--blue-50);}
+  .ord-group{border:1px solid var(--line);border-radius:8px;margin-bottom:10px;overflow:hidden;}
+  .ord-group-head{background:var(--blue-50);padding:8px 12px;display:flex;gap:10px;
+    align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--blue-200);}
+  .ord-sum{margin-left:auto;font-size:11px;color:var(--blue-600);font-weight:600;}
+  .ord-wrap{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:8px;}
+  .batch-link{cursor:pointer;color:var(--blue-600);}
+  .batch-link:hover{text-decoration:underline;}
+
   /* warehouse table */
   .wh-table{width:100%;border-collapse:collapse;font-size:12px;}
   .wh-table th{background:var(--blue-50);color:var(--blue-800);font-weight:600;text-align:left;
@@ -228,6 +242,16 @@
         <tbody id="btBody"></tbody>
       </table>
     </div>
+  </section>
+
+  <section class="card panel" style="margin-top:16px;">
+    <h2>批次 · SKU 明细与检索 <span class="count gray" id="ordCount">0</span>
+      <span class="tag">输入 SKU号 / 产品名称关键词 / 批次号 · 点击在途明细中的批次号可直达</span></h2>
+    <div class="ord-toolbar">
+      <input id="ordInput" type="search" placeholder="如 QBL-MCB-30g、猫草棒、P723、BP008…">
+      <span class="finfo" id="ordInfo"></span>
+    </div>
+    <div id="ordResults"></div>
   </section>
 
   <footer>
@@ -345,6 +369,12 @@ const WAREHOUSES = [
 // @DATA:WAREHOUSES_END
 ];
 
+/* 采购下单 SKU 明细: [项目, 批次, SKU, 产品名称, 数量, 金额]（由 build.py 聚合注入） */
+const ORDERS = [
+// @DATA:ORDERS
+// @DATA:ORDERS_END
+];
+
 /* ===== 工具函数 ===== */
 const $ = id => document.getElementById(id);
 const fmtInt = n => (n==null? "—" : Math.round(n).toLocaleString("zh-CN"));
@@ -368,7 +398,7 @@ const fmtDate = ms => {
 })();
 
 /* ===== 筛选状态 ===== */
-const state = { country:"all", project:"all", kw:"" };
+const state = { country:"all", project:"all", kw:"", ordQ:"" };
 const COUNTRY_WH = {"巴西":["巴西仓"],"墨西哥":["墨西哥仓","中国江门仓"],"马来":["马来仓"],
   "哈萨克":["哈萨克仓"],"泰国":["泰国云仓"],"越南":["越南云仓"],"菲律宾":["菲律宾云仓"]};
 
@@ -547,11 +577,100 @@ function renderBatchTable(list){
     else st = `<span class="st-ok2">余 ${-r[10]} 天</span>`;
     const note = r[12] ? `<span class="note-cell" title="${r[12].replace(/"/g,"&quot;")}">${r[12]}</span>` : "—";
     return `<tr>
-      <td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td>
+      <td><b class="batch-link" data-b="${r[0]}">${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td>
       <td class="num">${fmtInt(r[5])}</td><td class="num">${r[6]==null?"—":r[6]}</td>
       <td class="num">${r[7]==null?"—":fmtMoney(r[7])}</td>
       <td>${fmtDate(r[8])}</td><td>${fmtDate(r[9])}</td><td>${st}</td><td>${note}</td>
     </tr>`;
+  }).join("");
+  // 点击批次号 → 在下方 SKU 区块查看该批次明细
+  $("btBody").querySelectorAll(".batch-link").forEach(el=>{
+    el.addEventListener("click", ()=>{
+      state.ordQ = el.dataset.b;
+      $("ordInput").value = el.dataset.b;
+      renderOrders();
+      $("ordInput").scrollIntoView({behavior:"smooth", block:"center"});
+    });
+  });
+}
+
+/* ===== 批次 · SKU 明细与检索 ===== */
+function renderOrders(){
+  const q = (state.ordQ || "").trim().toLowerCase();
+  const box = $("ordResults");
+  if(!ORDERS.length){
+    box.innerHTML = '<div class="ex-empty">SKU 数据尚未拉取：请确认飞书应用已被授权全部数据表后，重新运行工作流生成。</div>';
+    $("ordCount").textContent = "0";
+    $("ordInfo").textContent = "";
+    return;
+  }
+  if(!q){
+    // 批次索引：每个批次一行，点击展开 SKU 明细
+    const byBatch = new Map();
+    ORDERS.forEach(([p,b,s,n,qty,amt])=>{
+      const k = p + "\u0001" + b;
+      let g = byBatch.get(k);
+      if(!g){ g = {p, b, skus:0, qty:0, amt:0}; byBatch.set(k, g); }
+      g.skus++; g.qty += qty; g.amt += amt;
+    });
+    const list = [...byBatch.values()].sort((a,b)=>
+      a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b));
+    $("ordCount").textContent = list.length;
+    $("ordInfo").textContent = `共 ${list.length} 个批次 · ${ORDERS.length} 条 SKU记录 · 点击批次或输入关键词检索`;
+    box.innerHTML = `<div class="ord-wrap"><table class="bt-table">
+      <thead><tr><th>批次</th><th>项目</th><th class="num">SKU 数</th>
+      <th class="num">合计数量</th><th class="num">合计金额</th></tr></thead><tbody>
+      ${list.map(g=>`<tr class="ord-batch-row" data-b="${g.b}">
+        <td><b class="batch-link">${g.b}</b></td><td>${g.p}</td>
+        <td class="num">${g.skus}</td><td class="num">${fmtInt(g.qty)}</td>
+        <td class="num">${fmtMoney(g.amt)}</td></tr>`).join("")}
+      </tbody></table></div>`;
+    box.querySelectorAll(".ord-batch-row").forEach(tr=>{
+      tr.addEventListener("click", ()=>{
+        state.ordQ = tr.dataset.b;
+        $("ordInput").value = tr.dataset.b;
+        renderOrders();
+      });
+    });
+    return;
+  }
+  // 检索：SKU号 / 产品名称 / 批次号 / 项目，均支持模糊包含
+  const hit = ORDERS.filter(([p,b,s,n])=>
+    s.toLowerCase().includes(q) || n.toLowerCase().includes(q) ||
+    b.toLowerCase().includes(q) || p.toLowerCase().includes(q));
+  if(!hit.length){
+    box.innerHTML = `<div class="ex-empty">“${state.ordQ.trim()}” 无匹配的 SKU / 批次</div>`;
+    $("ordCount").textContent = "0";
+    $("ordInfo").textContent = `“${state.ordQ.trim()}” → 0 条`;
+    return;
+  }
+  // 按 项目+批次 分组展示
+  const groups = new Map();
+  hit.forEach(r=>{
+    const k = r[0] + "\u0001" + r[1];
+    if(!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  });
+  const glist = [...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0],"zh"));
+  $("ordCount").textContent = hit.length;
+  $("ordInfo").textContent = `“${state.ordQ.trim()}” → ${hit.length} 条 SKU记录 · ${glist.length} 个批次`;
+  box.innerHTML = glist.map(([k, rows])=>{
+    const [p, b] = k.split("\u0001");
+    const tq = rows.reduce((s,r)=>s + r[4], 0);
+    const ta = rows.reduce((s,r)=>s + r[5], 0);
+    rows.sort((x,y)=>x[2].localeCompare(y[2]));
+    return `<div class="ord-group">
+      <div class="ord-group-head">
+        <span class="ex-batch">${b}</span><span class="ex-country">${p}</span>
+        <span class="ord-sum">${rows.length} 个SKU · 合计数量 ${fmtInt(tq)} · 合计金额 ${fmtMoney(ta)}</span>
+      </div>
+      <table class="detail-table">
+        <thead><tr><th>SKU号</th><th>产品名称</th><th class="num">数量</th><th class="num">金额</th></tr></thead>
+        <tbody>${rows.map(r=>`<tr>
+          <td>${r[2]}</td><td>${r[3]}</td>
+          <td class="num">${fmtInt(r[4])}</td><td class="num">${fmtMoney(r[5])}</td>
+        </tr>`).join("")}</tbody>
+      </table></div>`;
   }).join("");
 }
 
@@ -603,9 +722,11 @@ $("resetBtn").addEventListener("click", ()=>{
   $("kwInput").value="";
   buildFilters(); renderAll();
 });
+$("ordInput").addEventListener("input", e=>{ state.ordQ = e.target.value; renderOrders(); });
 
 buildFilters();
 renderAll();
+renderOrders();
 </script>
 </body>
 </html>

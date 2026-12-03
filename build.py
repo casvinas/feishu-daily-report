@@ -30,6 +30,23 @@ WAREHOUSE_TABLES = [
     ("中国江门仓", "tblyMFD9dq03HQ1k"),
 ]
 
+# (项目名, 采购下单表 table_id, 批次字段, 金额字段)
+# 注意：部分字段名内含换行符（如 "批次\n（运输）"），必须与表内字段完全一致
+PURCHASE_TABLES = [
+    ("马来", "tblqqeOkP1KHPXHV", "批次P", "人民币总价"),
+    ("马来俏贝丽", "tblr7DGojaokfJ3Q", "批次\n（运输）", "总价"),
+    ("越南俏贝丽", "tbli0jKvhEAn4QOf", "批次\n（运输）", "总价"),
+    ("泰国俏贝丽", "tblQnH6b8NSJicjr", "批次\n（运输）", "总价"),
+    ("菲律宾俏贝丽", "tblbcYT2O179ek5c", "批次\n（运输）", "总价"),
+    ("菲律宾尔木萄", "tbl223ato0BKTDCw", "发货批次\n/状态", "总金额"),
+    ("哈萨克", "tblZUSmBVptF4diV", "批次", "总价"),
+    ("俄罗斯", "tbl3ZM5IsfjuhO8j", "发货批次|状态", "总价"),
+    ("墨西哥", "tblvGhFkQcWwiItL", "发货批次/状态", "总金额"),
+    ("智利", "tblCodK0tLXqkRXF", "发货批次/状态", "总金额"),
+    ("巴西", "tblD6YDAfTgppb8x", "发货批次 /状态", "总金额"),
+    ("新顺顺", "tbljR7DhSX2Q9juW", "发货批次", "总金额"),
+]
+
 BASE_URL = "https://open.feishu.cn/open-apis"
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "template.html")
@@ -42,6 +59,10 @@ COUNTRY_MAP = {
 
 
 # ---------- 飞书 API ----------
+
+class FeishuError(Exception):
+    pass
+
 
 def _request(path, token=None, body=None, method=None):
     url = BASE_URL + path
@@ -56,9 +77,9 @@ def _request(path, token=None, body=None, method=None):
             payload = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:500]
-        raise SystemExit(f"HTTP {e.code} on {path}: {detail}")
+        raise FeishuError(f"HTTP {e.code} on {path}: {detail}")
     if payload.get("code") != 0:
-        raise SystemExit(f"Feishu API error on {path}: code={payload.get('code')} msg={payload.get('msg')}")
+        raise FeishuError(f"Feishu API error on {path}: code={payload.get('code')} msg={payload.get('msg')}")
     return payload
 
 
@@ -67,18 +88,19 @@ def get_tenant_token(app_id, app_secret):
                        body={"app_id": app_id, "app_secret": app_secret})
     token = payload.get("tenant_access_token")
     if not token:
-        raise SystemExit("Failed to obtain tenant_access_token")
+        raise FeishuError("Failed to obtain tenant_access_token")
     return token
 
 
-def search_all(token, table_id):
+def search_all(token, table_id, field_names=None):
     """分页拉取表内全部记录（每页最多 500 条）。"""
     items, page_token = [], None
+    body = {"field_names": field_names} if field_names else {}
     while True:
         path = f"/bitable/v1/apps/{APP_TOKEN}/tables/{table_id}/records/search?page_size=500"
         if page_token:
             path += "&page_token=" + page_token
-        payload = _request(path, token=token, body={})
+        payload = _request(path, token=token, body=body)
         data = payload.get("data") or {}
         items.extend(data.get("items") or [])
         if not data.get("has_more") or not data.get("page_token"):
@@ -223,9 +245,54 @@ def build_warehouses(token):
     return warehouses
 
 
+def build_orders(token):
+    """拉取 12 张采购下单表，按 (项目, 批次, SKU, 名称) 聚合数量与金额。
+
+    单表失败（如应用未被授权该表）不中断整体构建，只告警。
+    返回 [[项目, 批次, SKU, 产品名称, 数量, 金额], ...]
+    """
+    agg = {}
+    failed = []
+    for proj, table_id, batch_field, amount_field in PURCHASE_TABLES:
+        try:
+            items = search_all(token, table_id,
+                               [batch_field, "SKU号", "产品名称", "数量", amount_field])
+        except FeishuError as e:
+            failed.append(proj)
+            print(f"  [skip] {proj}: {e}", file=sys.stderr)
+            continue
+        for item in items:
+            f = item.get("fields") or {}
+            batch = as_text(f.get(batch_field)).strip()
+            if not batch:
+                continue
+            sku = as_text(f.get("SKU号")).strip()
+            name = as_text(f.get("产品名称")).strip()
+            if not sku and not name:
+                continue
+            qty = as_number(f.get("数量")) or 0
+            amt = as_number(f.get(amount_field)) or 0
+            key = (proj, batch, sku, name)
+            if key in agg:
+                agg[key][0] += qty
+                agg[key][1] += amt
+            else:
+                agg[key] = [qty, amt]
+    if failed:
+        print(f"WARNING: {len(failed)}/{len(PURCHASE_TABLES)} 张采购表拉取失败: {', '.join(failed)}",
+              file=sys.stderr)
+        if len(failed) == len(PURCHASE_TABLES):
+            print("HINT: 应用无权访问采购下单表 — 请在多维表格「分享 → 文档应用」中为应用勾选全部数据表后重试。",
+                  file=sys.stderr)
+    rows = [[p, b, s, n, round(q, 2), round(a, 2)]
+            for (p, b, s, n), (q, a) in agg.items()]
+    rows.sort(key=lambda r: (r[0], r[1], r[2]))
+    return rows
+
+
 # ---------- 模板注入 ----------
 
-def render(transit, warehouses):
+def render(transit, warehouses, orders):
     """把数据注入模板。
 
     模板中已有 `const TRANSIT = [` 外层括号，因此这里只注入
@@ -239,6 +306,8 @@ def render(transit, warehouses):
         json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in transit)
     wh_js = ",\n".join(
         json.dumps(w, ensure_ascii=False, separators=(",", ":")) for w in warehouses)
+    orders_js = ",\n".join(
+        json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in orders)
 
     html, n1 = re.subn(
         r"// @DATA:TRANSIT\n.*?// @DATA:TRANSIT_END",
@@ -248,8 +317,12 @@ def render(transit, warehouses):
         r"// @DATA:WAREHOUSES\n.*?// @DATA:WAREHOUSES_END",
         "// @DATA:WAREHOUSES\n" + wh_js + "\n// @DATA:WAREHOUSES_END",
         html, count=1, flags=re.S)
-    if n1 != 1 or n2 != 1:
-        raise SystemExit(f"Template markers not found (transit={n1}, warehouses={n2})")
+    html, n3 = re.subn(
+        r"// @DATA:ORDERS\n.*?// @DATA:ORDERS_END",
+        "// @DATA:ORDERS\n" + orders_js + "\n// @DATA:ORDERS_END",
+        html, count=1, flags=re.S)
+    if n1 != 1 or n2 != 1 or n3 != 1:
+        raise SystemExit(f"Template markers not found (transit={n1}, warehouses={n2}, orders={n3})")
 
     with open(OUTPUT, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(html)
@@ -264,7 +337,8 @@ def main():
     token = get_tenant_token(app_id, app_secret)
     transit = build_transit(token)
     warehouses = build_warehouses(token)
-    render(transit, warehouses)
+    orders = build_orders(token)
+    render(transit, warehouses, orders)
 
     abnormal = sum(1 for r in transit if r[11])
     wh_total = sum(len(w["rows"]) for w in warehouses)
@@ -272,7 +346,11 @@ def main():
     print(f"[{bj} CST] Generated {OUTPUT}")
     print(f"  transit batches: {len(transit)} (abnormal: {abnormal})")
     print(f"  warehouses: {len(warehouses)}, category rows: {wh_total}")
+    print(f"  order SKU rows: {len(orders)}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FeishuError as e:
+        raise SystemExit(str(e))
