@@ -293,9 +293,9 @@
 
   <section class="card panel" style="margin-top:16px;">
     <h2>批次 · SKU 明细与检索 <span class="count gray" id="ordCount">0</span>
-      <span class="tag">输入 SKU号 / 产品名称关键词 / 批次号 · 点击在途明细中的批次号可直达</span></h2>
+      <span class="tag">支持 SKU号 / 产品名称 / 发货批次 / 采购批次 / 项目 · 点击在途明细中的批次号可直达</span></h2>
     <div class="ord-toolbar">
-      <input id="ordInput" type="search" placeholder="如 QBL-MCB-30g、猫草棒、P723、BP008…">
+      <input id="ordInput" type="search" placeholder="如 QBL-MCB-30g、猫草棒、P723、MCG004…">
       <span class="finfo" id="ordInfo"></span>
     </div>
     <!-- 搜索结果统计：在途 / 已入仓 / 已下单未发货（含分国家明细，点击可筛选） -->
@@ -670,9 +670,11 @@ function transitEtaMap(){
 function ordersSearchRows(){
   const q = (state.ordQ || "").trim().toLowerCase();
   if(!q) return ORDERS;
-  return ORDERS.filter(([p,b,s,n])=>
-    s.toLowerCase().includes(q) || n.toLowerCase().includes(q) ||
-    b.toLowerCase().includes(q) || p.toLowerCase().includes(q));
+  return ORDERS.filter(r=>{
+    // 匹配：SKU号 / 产品名称 / 发货批次 / 项目 / 采购批次
+    const hay = (r[0] + " " + r[1] + " " + r[2] + " " + r[3] + " " + (r[9] || "")).toLowerCase();
+    return hay.includes(q);
+  });
 }
 
 /* 搜索结果统计：在途 / 已入仓 / 已下单未发货，各含总量 + 分国家明细 */
