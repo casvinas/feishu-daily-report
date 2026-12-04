@@ -30,25 +30,29 @@ WAREHOUSE_TABLES = [
     ("中国江门仓", "tblyMFD9dq03HQ1k"),
 ]
 
-# (项目名, 采购下单表 table_id, 批次字段, 金额字段, 体积字段, 项目细分字段 or None)
-# 注意：部分字段名内含换行符（如 "批次\n（运输）"），必须与表内字段完全一致；
+# (项目名, 采购下单表 table_id, 批次字段, 金额字段, 体积字段, 项目细分字段 or None, 采购批次字段)
+# 注意：部分字段名内含换行符（如 "批次\n（运输）"、"财务序号\n（采购）"），必须与表内字段完全一致；
 # 体积字段各表写法不一（总体积m³ / 总体积m3 / 总体积 m3），按表逐一配置。
 # 项目细分字段：字段值含「俏贝丽」时，该项目归为「墨西哥俏贝丽」（与「墨西哥」分列）。
-# 采购表不做字段投影（全量拉取）：入仓时间等字段各表不一，投影会漏字段导致取不到值。
+# 采购批次字段：各表取值不同（财务序号CW / 财务序号（采购） / 采购批次 / 财务序号KAZ）。
+# 采购表不做字段投影（全量拉取）：入仓时间/下单时间等字段各表不一，投影会漏字段导致取不到值。
 PURCHASE_TABLES = [
-    ("马来", "tblqqeOkP1KHPXHV", "批次P", "人民币总价", "总体积m³", None),
-    ("马来俏贝丽", "tblr7DGojaokfJ3Q", "批次\n（运输）", "总价", "总体积m³", None),
-    ("越南俏贝丽", "tbli0jKvhEAn4QOf", "批次\n（运输）", "总价", "总体积m³", None),
-    ("泰国俏贝丽", "tblQnH6b8NSJicjr", "批次\n（运输）", "总价", "总体积m³", None),
-    ("菲律宾俏贝丽", "tblbcYT2O179ek5c", "批次\n（运输）", "总价", "总体积m³", None),
-    ("菲律宾尔木萄", "tbl223ato0BKTDCw", "发货批次\n/状态", "总金额", "总体积m3", None),
-    ("哈萨克", "tblZUSmBVptF4diV", "批次", "总价", "总体积m3", None),
-    ("俄罗斯", "tbl3ZM5IsfjuhO8j", "发货批次|状态", "总价", "总体积m3", None),
-    ("墨西哥", "tblvGhFkQcWwiItL", "发货批次/状态", "总金额", "总体积m3", "墨西哥项目"),
-    ("智利", "tblCodK0tLXqkRXF", "发货批次/状态", "总金额", "总体积m3", None),
-    ("巴西", "tblD6YDAfTgppb8x", "发货批次 /状态", "总金额", "总体积 m3", None),
-    ("新顺顺", "tbljR7DhSX2Q9juW", "发货批次", "总金额", "总体积m3", None),
+    ("马来", "tblqqeOkP1KHPXHV", "批次P", "人民币总价", "总体积m³", None, "财务序号CW"),
+    ("马来俏贝丽", "tblr7DGojaokfJ3Q", "批次\n（运输）", "总价", "总体积m³", None, "财务序号\n（采购）"),
+    ("越南俏贝丽", "tbli0jKvhEAn4QOf", "批次\n（运输）", "总价", "总体积m³", None, "财务序号\n（采购）"),
+    ("泰国俏贝丽", "tblQnH6b8NSJicjr", "批次\n（运输）", "总价", "总体积m³", None, "财务序号\n（采购）"),
+    ("菲律宾俏贝丽", "tblbcYT2O179ek5c", "批次\n（运输）", "总价", "总体积m³", None, "财务序号\n（采购）"),
+    ("菲律宾尔木萄", "tbl223ato0BKTDCw", "发货批次\n/状态", "总金额", "总体积m3", None, "采购批次"),
+    ("哈萨克", "tblZUSmBVptF4diV", "批次", "总价", "总体积m3", None, "财务序号KAZ"),
+    ("俄罗斯", "tbl3ZM5IsfjuhO8j", "发货批次|状态", "总价", "总体积m3", None, "采购批次"),
+    ("墨西哥", "tblvGhFkQcWwiItL", "发货批次/状态", "总金额", "总体积m3", "墨西哥项目", "采购批次"),
+    ("智利", "tblCodK0tLXqkRXF", "发货批次/状态", "总金额", "总体积m3", None, "采购批次"),
+    ("巴西", "tblD6YDAfTgppb8x", "发货批次 /状态", "总金额", "总体积 m3", None, "采购批次"),
+    ("新顺顺", "tbljR7DhSX2Q9juW", "发货批次", "总金额", "总体积m3", None, "采购批次"),
 ]
+
+# 下单时间候选字段（各表写法不一，全量拉取后按序取第一个存在的）
+ORDER_DATE_FIELDS = ("采购日期", "下单日期", "下单时间", "提交采购申请", "时间", "提交审批时间")
 
 BASE_URL = "https://open.feishu.cn/open-apis"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -289,9 +293,9 @@ def build_orders(token):
     """
     agg = {}
     failed = []
-    for proj, table_id, batch_field, amount_field, vol_field, split_field in PURCHASE_TABLES:
+    for proj, table_id, batch_field, amount_field, vol_field, split_field, pbatch_field in PURCHASE_TABLES:
         try:
-            # 全量拉取（不做字段投影）：体积/入仓时间字段各表不一，投影会漏掉导致取不到值
+            # 全量拉取（不做字段投影）：体积/入仓/下单时间等字段各表不一，投影会漏掉导致取不到值
             items = search_all(token, table_id)
         except FeishuError as e:
             failed.append(proj)
@@ -301,7 +305,7 @@ def build_orders(token):
             f = item.get("fields") or {}
             batch = as_text(f.get(batch_field)).strip()
             if not batch or batch in PENDING_BATCH_VALUES:
-                batch = "未发货"        # 空/未发货/在中国仓 = 已下单未发货，仍需统计
+                batch = "未发货"        # 空/未发货/在中国仓/未交货 = 已下单未发货，仍需统计
             sku = as_text(f.get("SKU号")).strip()
             name = as_text(f.get("产品名称")).strip()
             if not sku and not name:
@@ -314,6 +318,8 @@ def build_orders(token):
             amt = as_number(f.get(amount_field)) or 0
             vol = record_volume(f, qty, vol_field)
             arrive = record_arrival(f)
+            order_date = as_ms(pick(f, *ORDER_DATE_FIELDS))
+            pbatch = as_text(f.get(pbatch_field)).strip()
             key = (proj_label, batch, sku, name)
             if key in agg:
                 e = agg[key]
@@ -321,16 +327,20 @@ def build_orders(token):
                 e[1] += amt
                 e[2] += vol
                 e[3] = max(e[3], arrive)
+                if order_date and (e[4] == 0 or order_date < e[4]):
+                    e[4] = order_date          # 下单时间取最早
+                if pbatch and pbatch not in e[5]:
+                    e[5].append(pbatch)        # 采购批次去重并列
             else:
-                agg[key] = [qty, amt, vol, arrive]
+                agg[key] = [qty, amt, vol, arrive, order_date, [pbatch] if pbatch else []]
     if failed:
         print(f"WARNING: {len(failed)}/{len(PURCHASE_TABLES)} 张采购表拉取失败: {', '.join(failed)}",
               file=sys.stderr)
         if len(failed) == len(PURCHASE_TABLES):
             print("HINT: 应用无权访问采购下单表 — 请在多维表格「分享 → 文档应用」中为应用勾选全部数据表后重试。",
                   file=sys.stderr)
-    rows = [[p, b, s, n, round(q, 2), round(a, 2), round(v, 4), arr]
-            for (p, b, s, n), (q, a, v, arr) in agg.items()]
+    rows = [[p, b, s, n, round(q, 2), round(a, 2), round(v, 4), arr, od, "、".join(pbs[:3])]
+            for (p, b, s, n), (q, a, v, arr, od, pbs) in agg.items()]
     rows.sort(key=lambda r: (r[0], r[1], r[2]))
     return rows
 

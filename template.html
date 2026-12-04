@@ -157,6 +157,19 @@
     padding:2px 8px 4px;font-size:10px;color:var(--gray-600);border-bottom:1px solid var(--line);}
   .stat-colhead .r{text-align:right;}
   .grp-bar{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;}
+
+  /* 已下单未发货：下单时间/天龄/采购批次 */
+  .meta-chips{display:flex;gap:6px;flex-wrap:wrap;}
+  .meta-chip{font-size:11px;border-radius:4px;padding:2px 8px;background:#fff;
+    border:1px solid var(--amber-200);color:var(--amber-600);font-weight:600;
+    font-variant-numeric:tabular-nums;}
+  .meta-chip.plain{border-color:var(--gray-200);color:var(--gray-600);font-weight:400;}
+  .age{font-weight:600;font-variant-numeric:tabular-nums;}
+  .age.hot{color:var(--red-600);}
+  .age.warm{color:var(--amber-600);}
+  .age.cool{color:var(--gray-600);}
+  .pb{font-size:11px;background:var(--blue-50);border:1px solid var(--blue-200);
+    color:var(--blue-600);border-radius:4px;padding:1px 6px;white-space:nowrap;}
   .ord-wrap{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:8px;}
   .batch-link{cursor:pointer;color:var(--blue-600);}
   .batch-link:hover{text-decoration:underline;}
@@ -408,8 +421,8 @@ const WAREHOUSES = [
 // @DATA:WAREHOUSES_END
 ];
 
-/* 采购下单 SKU 明细: [项目, 批次, SKU, 产品名称, 数量, 金额, 体积m³, 入仓时间ms]
-   （由 build.py 聚合注入；体积/入仓时间兼容各表不同字段名） */
+/* 采购下单 SKU 明细: [项目, 批次, SKU, 产品名称, 数量, 金额, 体积m³, 入仓时间ms, 下单时间ms, 采购批次]
+   （由 build.py 聚合注入；体积/入仓/下单时间兼容各表不同字段名） */
 const ORDERS = [
 // @DATA:ORDERS
 // @DATA:ORDERS_END
@@ -429,6 +442,18 @@ const fmtDate = ms => {
   const d = new Date(ms);
   return d.getFullYear() + "/" + String(d.getMonth()+1).padStart(2,"0") + "/" + String(d.getDate()).padStart(2,"0");
 };
+/* 已下单天数 = 数据生成日 − 下单日（按天龄上色：≥60 红 / 30–60 琥珀 / <30 灰） */
+function daysSince(ms){
+  if(!ms) return null;
+  let gen;
+  try{ gen = GENERATED_AT ? new Date(GENERATED_AT.replace(" ", "T")) : new Date(); }
+  catch(e){ gen = new Date(); }
+  const a = new Date(gen.getFullYear(), gen.getMonth(), gen.getDate());
+  const d0 = new Date(ms);
+  const b0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate());
+  return Math.max(0, Math.round((a - b0) / 86400000));
+}
+function ageClass(d){ return d >= 60 ? "hot" : d >= 30 ? "warm" : "cool"; }
 
 /* ===== 顶部日期 ===== */
 (function(){
@@ -718,19 +743,24 @@ function renderOrders(){
     el.addEventListener("click", ()=>{ state.ordProj = el.dataset.p; renderOrders(); });
   });
   if(!q){
-    // 批次索引：在途批次优先（支持国家/项目筛选）
+    // 批次索引：在途批次优先，未发货按下单时间倒序（等最久在最前）
     const byBatch = new Map();
     ordersSearchRows().filter(r => state.ordProj === "all" || r[0] === state.ordProj)
-      .forEach(([p,b,s,n,qty,amt,vol,arr])=>{
+      .forEach(r=>{
+      const [p,b,s,n,qty,amt,vol,arr,od] = r;
       const k = p + "\u0001" + b;
       let g = byBatch.get(k);
-      if(!g){ g = {p, b, skus:0, qty:0, amt:0, vol:0, arr:0}; byBatch.set(k, g); }
+      if(!g){ g = {p, b, skus:0, qty:0, amt:0, vol:0, arr:0, od:0}; byBatch.set(k, g); }
       g.skus++; g.qty += qty; g.amt += amt;
       g.vol += (vol || 0); g.arr = Math.max(g.arr, arr || 0);
+      if(od && (!g.od || od < g.od)) g.od = od;   // 最早下单时间
     });
     const list = [...byBatch.values()].sort((a,b)=>{
       const tier = x => etaMap[x.b] ? 0 : (x.b === "未发货" ? 1 : 2);
-      return tier(a) - tier(b) || a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
+      const ta = tier(a), tb = tier(b);
+      if(ta !== tb) return ta - tb;
+      if(ta === 1){ const oa = a.od || Infinity, ob = b.od || Infinity; if(oa !== ob) return oa - ob; }
+      return a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
     });
     $("ordCount").textContent = list.length;
     $("ordInfo").textContent = `共 ${list.length} 个批次 · ${ORDERS.length} 条 SKU记录 · 在途/未发货优先 · 点击批次或输入关键词检索`;
@@ -739,10 +769,12 @@ function renderOrders(){
       <th class="num">合计数量</th><th class="num">合计金额</th><th class="num">合计体积 m³</th></tr></thead><tbody>
       ${list.map(g=>{
         const eta = etaMap[g.b];
+        const gd = g.od ? daysSince(g.od) : null;
         const st = eta
           ? '<span class="st-late">在途</span> <span class="ord-eta">预计入仓 ' + fmtDate(eta) + '</span>'
           : g.b === "未发货"
             ? '<span class="st-warn">已下单未发货</span>'
+              + (gd != null ? ' · <span class="age ' + ageClass(gd) + '">' + gd + ' 天</span>' : '')
             : '<span class="st-ok2">已入仓</span>' + (g.arr ? ' <span class="ord-eta">' + fmtDate(g.arr) + '</span>' : '');
         return `<tr class="ord-batch-row" data-b="${g.b}">
           <td><b class="batch-link">${g.b}</b></td><td>${g.p}</td><td>${st}</td>
@@ -776,41 +808,66 @@ function renderOrders(){
   });
   const glist = [...groups.entries()].map(([k, rows])=>{
     const [p, b] = k.split("\u0001");
-    return {p, b, rows};
+    const od = rows.reduce((s,r)=> r[8] && (!s || r[8] < s) ? r[8] : s, 0);
+    return {p, b, rows, od};
   }).sort((a,b)=>{
     const tier = x => etaMap[x.b] ? 0 : (x.b === "未发货" ? 1 : 2);
-    return tier(a) - tier(b) || a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
+    const ta = tier(a), tb = tier(b);
+    if(ta !== tb) return ta - tb;
+    if(ta === 1){ const oa = a.od || Infinity, ob = b.od || Infinity; if(oa !== ob) return oa - ob; }
+    return a.p.localeCompare(b.p,"zh") || a.b.localeCompare(b.b);
   });
   $("ordCount").textContent = hit.length;
   $("ordInfo").textContent = `“${state.ordQ.trim()}” → ${hit.length} 条 SKU记录 · ${glist.length} 个批次 · 在途/未发货优先`
     + (state.ordProj !== "all" ? ` · 已筛选 ${state.ordProj}` : "");
   box.innerHTML = glist.map(g=>{
-    const {p, b, rows} = g;
+    const {p, b, rows, od} = g;
     const tq = rows.reduce((s,r)=>s + r[4], 0);
     const ta = rows.reduce((s,r)=>s + r[5], 0);
     const tv = rows.reduce((s,r)=>s + (r[6] || 0), 0);
     const arr = rows.reduce((s,r)=>Math.max(s, r[7] || 0), 0);
     const eta = etaMap[b];
+    const isPending = b === "未发货";
     const st = eta
       ? '<span class="st-late">在途</span> · 预计入仓 ' + fmtDate(eta)
-      : b === "未发货"
+      : isPending
         ? '<span class="st-warn">已下单未发货</span>'
         : '<span class="st-ok2">已入仓</span>' + (arr ? ' · 入仓 ' + fmtDate(arr) : ' · 入仓时间 —');
+    // 已下单未发货：分组头补下单时间/天龄/采购批次
+    let meta = "";
+    if(isPending){
+      const gd = od ? daysSince(od) : null;
+      const pbs = [...new Set(rows.map(r=>r[9]).filter(Boolean))];
+      const chips = [];
+      if(od) chips.push(`<span class="meta-chip">最早下单 ${fmtDate(od)}</span>`);
+      if(gd != null) chips.push(`<span class="meta-chip">已下单 <span class="age ${ageClass(gd)}">${gd} 天</span></span>`);
+      if(pbs.length) chips.push(`<span class="meta-chip plain">采购批次 ${pbs.join("、")}</span>`);
+      if(chips.length) meta = `<span class="meta-chips">${chips.join("")}</span>`;
+    }
     rows.sort((x,y)=>x[2].localeCompare(y[2]));
+    const head = isPending
+      ? `<thead><tr><th>SKU号</th><th>产品名称</th><th class="num">数量</th><th class="num">金额</th>
+         <th class="num">体积 m³</th><th>下单时间</th><th class="num">已下单天数</th><th>采购批次</th></tr></thead>`
+      : `<thead><tr><th>SKU号</th><th>产品名称</th><th class="num">数量</th><th class="num">金额</th><th class="num">体积 m³</th></tr></thead>`;
+    const body = rows.map(r=>{
+      const base = `<td>${r[2]}</td><td>${r[3]}</td>
+          <td class="num">${fmtInt(r[4])}</td><td class="num">${fmtMoney(r[5])}</td>
+          <td class="num">${r[6] == null || r[6] === 0 ? "—" : fmtVol(r[6])}</td>`;
+      if(!isPending) return `<tr>${base}</tr>`;
+      const rd = r[8] ? daysSince(r[8]) : null;
+      const pb = r[9] ? `<span class="pb">${r[9]}</span>` : "—";
+      return `<tr>${base}
+          <td>${r[8] ? fmtDate(r[8]) : "—"}</td>
+          <td class="num">${rd != null ? `<span class="age ${ageClass(rd)}">${rd} 天</span>` : "—"}</td>
+          <td>${pb}</td></tr>`;
+    }).join("");
     return `<div class="ord-group">
       <div class="ord-group-head">
         <span class="ex-batch">${b}</span><span class="ex-country">${p}</span>
-        <span class="ord-st">${st}</span>
+        <span class="ord-st">${st}</span>${meta}
         <span class="ord-sum">${rows.length} 个SKU · 合计数量 ${fmtInt(tq)} · 合计金额 ${fmtMoney(ta)} · 合计体积 ${fmtVol(tv)} m³</span>
       </div>
-      <table class="detail-table">
-        <thead><tr><th>SKU号</th><th>产品名称</th><th class="num">数量</th><th class="num">金额</th><th class="num">体积 m³</th></tr></thead>
-        <tbody>${rows.map(r=>`<tr>
-          <td>${r[2]}</td><td>${r[3]}</td>
-          <td class="num">${fmtInt(r[4])}</td><td class="num">${fmtMoney(r[5])}</td>
-          <td class="num">${r[6] == null || r[6] === 0 ? "—" : fmtVol(r[6])}</td>
-        </tr>`).join("")}</tbody>
-      </table></div>`;
+      <table class="detail-table">${head}<tbody>${body}</tbody></table></div>`;
   }).join("");
 }
 
