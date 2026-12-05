@@ -320,7 +320,9 @@ def build_orders(token):
             arrive = record_arrival(f)
             order_date = as_ms(pick(f, *ORDER_DATE_FIELDS))
             pbatch = as_text(f.get(pbatch_field)).strip()
-            key = (proj_label, batch, sku, name)
+            # 聚合键含采购批次：同一 SKU 在不同采购批次下的数量/金额不得合并，
+            # 否则搜某个采购批次会把其它批次的数量算进来
+            key = (proj_label, batch, sku, name, pbatch)
             if key in agg:
                 e = agg[key]
                 e[0] += qty
@@ -329,19 +331,17 @@ def build_orders(token):
                 e[3] = max(e[3], arrive)
                 if order_date and (e[4] == 0 or order_date < e[4]):
                     e[4] = order_date          # 下单时间取最早
-                if pbatch and pbatch not in e[5]:
-                    e[5].append(pbatch)        # 采购批次去重并列
             else:
-                agg[key] = [qty, amt, vol, arrive, order_date, [pbatch] if pbatch else []]
+                agg[key] = [qty, amt, vol, arrive, order_date]
     if failed:
         print(f"WARNING: {len(failed)}/{len(PURCHASE_TABLES)} 张采购表拉取失败: {', '.join(failed)}",
               file=sys.stderr)
         if len(failed) == len(PURCHASE_TABLES):
             print("HINT: 应用无权访问采购下单表 — 请在多维表格「分享 → 文档应用」中为应用勾选全部数据表后重试。",
                   file=sys.stderr)
-    rows = [[p, b, s, n, round(q, 2), round(a, 2), round(v, 4), arr, od, "、".join(pbs[:3])]
-            for (p, b, s, n), (q, a, v, arr, od, pbs) in agg.items()]
-    rows.sort(key=lambda r: (r[0], r[1], r[2]))
+    rows = [[p, b, s, n, round(q, 2), round(a, 2), round(v, 4), arr, od, pb]
+            for (p, b, s, n, pb), (q, a, v, arr, od) in agg.items()]
+    rows.sort(key=lambda r: (r[0], r[1], r[2], r[9]))
     return rows
 
 
